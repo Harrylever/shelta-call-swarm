@@ -2,6 +2,7 @@ import type { ChatRequest, LlmClient } from './llm';
 
 const BASE_URL = 'https://api.fireworks.ai/inference/v1';
 const TIMEOUT_MS = 30_000;
+const THINKING_TIMEOUT_MS = 60_000;
 
 interface StreamEvent {
   choices?: Array<{ delta?: { content?: string | null }; finish_reason?: string | null }>;
@@ -11,7 +12,15 @@ interface Completion {
 }
 
 export class FireworksClient implements LlmClient {
-  constructor(private readonly options: { apiKey: string; model: string; baseUrl?: string }) {}
+  constructor(
+    private readonly options: {
+      apiKey: string;
+      model: string;
+      baseUrl?: string;
+      /** Lets the model think first. Too slow for a live turn. */
+      thinking?: boolean;
+    },
+  ) {}
 
   async *stream(request: ChatRequest): AsyncGenerator<string> {
     const response = await this.post(request, { stream: true });
@@ -44,7 +53,9 @@ export class FireworksClient implements LlmClient {
   }
 
   private async post(request: ChatRequest, extra: object): Promise<Response> {
-    const timeout = AbortSignal.timeout(TIMEOUT_MS);
+    const timeout = AbortSignal.timeout(
+      this.options.thinking ? THINKING_TIMEOUT_MS : TIMEOUT_MS,
+    );
     const response = await fetch(`${this.options.baseUrl ?? BASE_URL}/chat/completions`, {
       method: 'POST',
       headers: {
@@ -56,9 +67,10 @@ export class FireworksClient implements LlmClient {
         messages: request.messages,
         temperature: request.temperature,
         seed: request.seed,
-        max_tokens: 1_024,
         // Thinking first would add a second or more to every live turn.
-        reasoning_effort: 'none',
+        ...(this.options.thinking
+          ? { max_tokens: 8_192 }
+          : { max_tokens: 1_024, reasoning_effort: 'none' }),
         ...extra,
       }),
       signal: request.signal ? AbortSignal.any([request.signal, timeout]) : timeout,

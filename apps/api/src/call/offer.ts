@@ -56,6 +56,7 @@ export function amountsSettled(question: string, answer: string): Set<number> {
 }
 
 /** An inspection time has to name a day, a part of one, or an hour. */
+export const namesATime = (text: string) => NAMES_A_TIME.test(text);
 const NAMES_A_TIME = /day|morning|afternoon|evening|tomorrow|weekend|\d|\bnoon\b/i;
 
 /**

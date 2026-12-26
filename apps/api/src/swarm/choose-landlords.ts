@@ -36,15 +36,19 @@ export function chooseLandlords<T extends Candidate>(
   request: { area: string; roomType: string },
 ): T[] {
   const matches = (landlord: T) =>
-    landlord.listings.some(
-      (listing) =>
-        same(request.area, listing.area) && same(request.roomType, listing.roomType),
-    );
+    landlord.listings.some((listing) => listingMatches(listing, request));
   return [
     ...candidates.filter(matches),
     ...candidates.filter((landlord) => landlord.isSimulated && !matches(landlord)),
   ].slice(0, MAX_CALLS);
 }
+
+interface Wanted {
+  area: string;
+  roomType: string;
+}
+export const listingMatches = (listing: Wanted, request: Wanted) =>
+  same(request.area, listing.area) && same(request.roomType, listing.roomType);
 
 const same = (wanted: string, actual: string) =>
   wanted.toLowerCase() === 'any' || wanted.toLowerCase() === actual.toLowerCase();

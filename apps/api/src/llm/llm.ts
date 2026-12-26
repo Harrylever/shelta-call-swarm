@@ -19,3 +19,5 @@ export interface LlmClient {
 
 /** What Nest provides the LlmClient under. */
 export const LLM = Symbol('LlmClient');
+/** The model that ranks offers. It may think first, since nobody is waiting on the line. */
+export const RANK_LLM = Symbol('RankLlmClient');

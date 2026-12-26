@@ -1,14 +1,19 @@
 import { BullModule } from '@nestjs/bullmq';
 import { Global, Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
+import twilio from 'twilio';
+import { CallbackService } from './callback/callback.service';
+import { SearchProcessor } from './callback/search.processor';
 import { Config, validateEnv } from './config';
 import { HealthController } from './health/health.controller';
 import { FireworksClient } from './llm/fireworks';
-import { LLM } from './llm/llm';
+import { LLM, RANK_LLM } from './llm/llm';
 import { PrismaService } from './prisma/prisma.service';
 import { DialProcessor } from './swarm/dial.processor';
 import { Dialer, TextDialer } from './swarm/dialer';
-import { DIAL_QUEUE, SwarmService } from './swarm/swarm.service';
+import { DIAL_QUEUE, SEARCH_QUEUE } from './swarm/queues';
+import { SwarmService } from './swarm/swarm.service';
+import { LocalPhone, StudentPhone, TwilioPhone } from './twilio/student-phone';
 import { RelayServer } from './twilio/relay.server';
 import { TwilioSignature } from './twilio/twilio-signature';
 import { TwilioController } from './twilio/twilio.controller';
@@ -30,13 +35,15 @@ class SettingsModule {}
         connection: { url: config.get('REDIS_URL', { infer: true }) },
       }),
     }),
-    BullModule.registerQueue({ name: DIAL_QUEUE }),
+    BullModule.registerQueue({ name: DIAL_QUEUE }, { name: SEARCH_QUEUE }),
   ],
   controllers: [HealthController, TwilioController],
   providers: [
     PrismaService,
     SwarmService,
     DialProcessor,
+    CallbackService,
+    SearchProcessor,
     { provide: Dialer, useClass: TextDialer },
     TwilioSignature,
     RelayServer,
@@ -48,6 +55,27 @@ class SettingsModule {}
           apiKey: config.get('FIREWORKS_API_KEY', { infer: true }),
           model: config.get('FIREWORKS_LIVE_MODEL', { infer: true }),
         }),
+    },
+    {
+      provide: RANK_LLM,
+      inject: [Config],
+      useFactory: (config: Config) =>
+        new FireworksClient({
+          apiKey: config.get('FIREWORKS_API_KEY', { infer: true }),
+          model: config.get('FIREWORKS_RANK_MODEL', { infer: true }),
+          thinking: true,
+        }),
+    },
+    {
+      provide: StudentPhone,
+      inject: [Config],
+      useFactory: (config: Config) => {
+        const accountSid = config.get('TWILIO_ACCOUNT_SID', { infer: true });
+        const from = config.get('TWILIO_PHONE_NUMBER', { infer: true });
+        if (!accountSid || !from) return new LocalPhone();
+        const client = twilio(accountSid, config.get('TWILIO_AUTH_TOKEN', { infer: true }));
+        return new TwilioPhone(client.calls, from, config.get('PUBLIC_URL', { infer: true }));
+      },
     },
   ],
 })

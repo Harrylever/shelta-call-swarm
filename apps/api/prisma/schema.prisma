@@ -158,6 +158,9 @@ model Offer {
   conditions      String[]
   /// The landlord's own words for each slot, e.g. ["Saturday 10am"].
   inspectionSlots Json         @default("[]")
+  /// 1 is read to the student first. Null when not offered to them.
+  rank            Int?
+  rankReason      String?
   confidence      Float?
   updatedAt       DateTime     @updatedAt
   inspections     Inspection[]
@@ -171,6 +174,9 @@ model Inspection {
   searchRequest   SearchRequest    @relation(fields: [searchRequestId], references: [id])
   offerId         String
   offer           Offer            @relation(fields: [offerId], references: [id])
+  /// When the student wants to come, in their words.
+  slotText        String
+  /// Set once the landlord confirms.
   slotAt          DateTime?
   status          InspectionStatus @default(REQUESTED)
   createdAt       DateTime         @default(now())

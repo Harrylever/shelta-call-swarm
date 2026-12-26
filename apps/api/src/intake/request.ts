@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { amountsSettled } from '../call/offer';
+import { spokenDate } from '../spoken-date';
 
 export const ROOM_TYPES = ['self-con', 'room and parlour', 'single room', 'flat', 'any'] as const;
 
@@ -60,10 +61,5 @@ export function readBack(request: CompleteRequest): string {
   const room = request.roomType === 'any' ? 'any kind of room' : `a ${request.roomType}`;
   const area = request.area.toLowerCase() === 'any' ? 'anywhere in Minna' : `in ${request.area}`;
   const budget = request.budgetMaxNgn.toLocaleString('en-NG');
-  const date = new Date(request.moveInBy).toLocaleDateString('en-GB', {
-    day: 'numeric',
-    month: 'long',
-    timeZone: 'UTC',
-  });
-  return `So, ${room} ${area}, for up to ${budget} naira a year, by ${date}. I will phone landlords for you now and call you back on this number. Shall I go ahead?`;
+  return `So, ${room} ${area}, for up to ${budget} naira a year, by ${spokenDate(request.moveInBy)}. I will phone landlords for you now and call you back on this number. Shall I go ahead?`;
 }

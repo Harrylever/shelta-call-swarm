@@ -4,7 +4,8 @@ import type { Job } from 'bullmq';
 import { PrismaService } from '../prisma/prisma.service';
 import { callRefusal } from './choose-landlords';
 import { Dialer } from './dialer';
-import { DIAL_QUEUE, type DialJob } from './swarm.service';
+import { DIAL_QUEUE, type DialJob } from './queues';
+import { SwarmService } from './swarm.service';
 
 /** Twilio starts one call a second unless the account is raised. */
 @Processor(DIAL_QUEUE, { concurrency: 8, limiter: { max: 1, duration: 1_000 } })
@@ -14,6 +15,7 @@ export class DialProcessor extends WorkerHost {
   constructor(
     private readonly prisma: PrismaService,
     private readonly dialer: Dialer,
+    private readonly swarm: SwarmService,
   ) {
     super();
   }
@@ -51,5 +53,6 @@ export class DialProcessor extends WorkerHost {
         data: { status: 'FAILED', endedAt: new Date() },
       });
     }
+    await this.swarm.landlordCallEnded(leg.searchRequestId);
   }
 }

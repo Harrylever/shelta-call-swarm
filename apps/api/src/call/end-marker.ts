@@ -1,4 +1,4 @@
-import { END_MARKER } from '../call/text-call';
+import { END_MARKER } from './text-call';
 
 /**
  * Passes a reply through piece by piece without its end marker, which must

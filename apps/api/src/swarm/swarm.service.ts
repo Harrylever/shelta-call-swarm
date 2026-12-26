@@ -2,17 +2,14 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { Injectable } from '@nestjs/common';
 import type { Queue } from 'bullmq';
 import type { Prisma } from '../generated/prisma/client';
-import type { IntakeOutcome, IntakeTurn } from '../intake/intake-conversation';
+import type { CallOutcome, StudentTurn } from '../call/student-conversation';
+import { Config } from '../config';
 import type { CompleteRequest } from '../intake/request';
 import { median } from '../median';
 import { PrismaService } from '../prisma/prisma.service';
 import { canCallBack } from './caller';
 import { callRefusal, chooseLandlords } from './choose-landlords';
-
-export const DIAL_QUEUE = 'dial';
-export interface DialJob {
-  callLegId: string;
-}
+import { DIAL_QUEUE, SEARCH_QUEUE, type DialJob, type SearchJob } from './queues';
 
 const SWARMS_A_DAY = 20;
 const SWARMS_A_DAY_PER_CALLER = 3;
@@ -27,7 +24,9 @@ const TOO_MANY = 'You have used all your searches for today. Please call again t
 export class SwarmService {
   constructor(
     private readonly prisma: PrismaService,
+    private readonly config: Config,
     @InjectQueue(DIAL_QUEUE) private readonly dialQueue: Queue<DialJob>,
+    @InjectQueue(SEARCH_QUEUE) private readonly searchQueue: Queue<SearchJob>,
   ) {}
 
   /** Starts a student's intake call, or says why it cannot be taken. */
@@ -63,13 +62,23 @@ export class SwarmService {
     return { legId: callLegs[0].id };
   }
 
-  /** Claims an intake leg for one socket. Null if it is unknown or already taken. */
-  async claimIntake(legId: string, twilioCallSid: string): Promise<{ searchId: string } | null> {
+  /** Claims a student's call for one socket. Null if it is unknown or already taken. */
+  async claimStudentCall(
+    legId: string,
+    twilioCallSid: string,
+  ): Promise<{ searchId: string; kind: 'STUDENT_INTAKE' | 'STUDENT_CALLBACK' } | null> {
     const [leg] = await this.prisma.callLeg.updateManyAndReturn({
-      where: { id: legId, twilioCallSid, kind: 'STUDENT_INTAKE', status: 'RINGING' },
+      where: {
+        id: legId,
+        status: 'RINGING',
+        kind: { in: ['STUDENT_INTAKE', 'STUDENT_CALLBACK'] },
+        // A callback can be picked up before its SID is saved.
+        OR: [{ twilioCallSid }, { twilioCallSid: null, kind: 'STUDENT_CALLBACK' }],
+      },
       data: { status: 'IN_PROGRESS', startedAt: new Date() },
     });
-    return leg ? { searchId: leg.searchRequestId } : null;
+    if (!leg || leg.kind === 'LANDLORD') return null;
+    return { searchId: leg.searchRequestId, kind: leg.kind };
   }
 
   /** Queues the landlord calls the student agreed to. Returns what to tell them. */
@@ -116,6 +125,8 @@ export class SwarmService {
     if (result.refusal !== undefined) return result.refusal;
 
     try {
+      // First, so that no search can be dialled and then forgotten.
+      await this.queueRanking(searchId, this.config.get('RANK_AFTER_MS', { infer: true }));
       await this.dialQueue.addBulk(
         result.legs.map((leg) => ({
           name: 'dial',
@@ -138,13 +149,41 @@ export class SwarmService {
     return 'Thank you. I am calling landlords now, and I will call you back on this number in about five minutes. Goodbye.';
   }
 
-  async finishIntake(
+  /** Ranks early once every landlord call is over. */
+  async landlordCallEnded(searchId: string): Promise<void> {
+    const open = await this.prisma.callLeg.count({
+      where: {
+        searchRequestId: searchId,
+        kind: 'LANDLORD',
+        status: { in: ['QUEUED', 'RINGING', 'IN_PROGRESS'] },
+      },
+    });
+    if (open === 0) await this.queueRanking(searchId, 0);
+  }
+
+  private async queueRanking(searchId: string, delay: number): Promise<void> {
+    await this.searchQueue.add(
+      'rank',
+      { searchId },
+      {
+        jobId: `${delay ? 'deadline' : 'early'}-${searchId}`,
+        delay,
+        attempts: 3,
+        backoff: { type: 'fixed', delay: 2_000 },
+        removeOnComplete: true,
+        removeOnFail: 100,
+      },
+    );
+  }
+
+  /** Saves what was said on a student's call. */
+  async saveStudentCall(
     legId: string,
-    outcome: IntakeOutcome | null,
-    turns: readonly IntakeTurn[],
+    outcome: CallOutcome | null,
+    turns: readonly StudentTurn[],
     latenciesMs: readonly number[],
   ): Promise<void> {
-    const leg = await this.prisma.callLeg.update({
+    await this.prisma.callLeg.update({
       where: { id: legId },
       data: {
         status: outcome === 'failed' ? 'FAILED' : 'COMPLETED',
@@ -160,9 +199,12 @@ export class SwarmService {
         },
       },
     });
-    // Still in intake means no calls were started for it.
+  }
+
+  /** Fails a search that is still in intake, since no calls were started for it. */
+  async intakeEnded(searchId: string): Promise<void> {
     await this.prisma.searchRequest.updateMany({
-      where: { id: leg.searchRequestId, status: 'INTAKE' },
+      where: { id: searchId, status: 'INTAKE' },
       data: { status: 'FAILED' },
     });
   }

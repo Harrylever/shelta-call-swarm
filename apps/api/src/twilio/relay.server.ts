@@ -11,7 +11,11 @@ import type { Duplex } from 'node:stream';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { z } from 'zod';
 import { Config } from '../config';
-import { IntakeConversation, type IntakeOutcome } from '../intake/intake-conversation';
+import { CallbackConversation } from '../callback/callback-conversation';
+import { CallbackService } from '../callback/callback.service';
+import { llmCallbackModel } from '../callback/llm-callback-model';
+import type { CallOutcome } from '../call/student-conversation';
+import { IntakeConversation } from '../intake/intake-conversation';
 import { llmIntakeModel } from '../intake/llm-intake-model';
 import { LLM, type LlmClient } from '../llm/llm';
 import { lagosDate } from '../swarm/lagos-date';
@@ -31,6 +35,8 @@ const messageSchema = z.discriminatedUnion('type', [
 ]);
 const HANDLED = new Set<unknown>(['setup', 'prompt', 'interrupt', 'error']);
 
+type Conversation = IntakeConversation | CallbackConversation;
+
 /** One ConversationRelay socket per phone call. */
 @Injectable()
 export class RelayServer implements OnApplicationBootstrap, BeforeApplicationShutdown {
@@ -43,6 +49,7 @@ export class RelayServer implements OnApplicationBootstrap, BeforeApplicationShu
     private readonly adapter: HttpAdapterHost,
     private readonly signature: TwilioSignature,
     private readonly swarm: SwarmService,
+    private readonly callbacks: CallbackService,
     private readonly config: Config,
     @Inject(LLM) private readonly llm: LlmClient,
   ) {}
@@ -71,8 +78,8 @@ export class RelayServer implements OnApplicationBootstrap, BeforeApplicationShu
   }
 
   private accept(client: WebSocket) {
-    let call: { conversation: IntakeConversation; legId: string } | undefined;
-    let outcome: IntakeOutcome | null = null;
+    let call: { conversation: Conversation; legId: string; searchId: string } | undefined;
+    let outcome: CallOutcome | null = null;
     let heard = '';
     // Setup has to finish before anything after it is looked at.
     let ready: Promise<void> = Promise.resolve();
@@ -100,9 +107,17 @@ export class RelayServer implements OnApplicationBootstrap, BeforeApplicationShu
         ready = ready.then(async () => {
           if (call) throw new Error('A second setup on one socket');
           const { legId } = customParameters;
-          const intake = await this.swarm.claimIntake(legId, callSid);
-          if (!intake) throw new Error(`No intake waiting for leg ${legId}`);
-          call = { conversation: this.converse(intake.searchId, send), legId };
+          const claimed = await this.swarm.claimStudentCall(legId, callSid);
+          if (!claimed) throw new Error(`No call waiting for leg ${legId}`);
+          const { searchId, kind } = claimed;
+          call = {
+            legId,
+            searchId,
+            conversation:
+              kind === 'STUDENT_INTAKE'
+                ? this.intake(searchId, send)
+                : await this.callback(searchId, send),
+          };
         });
         ready.catch(fail);
         return;
@@ -137,19 +152,26 @@ export class RelayServer implements OnApplicationBootstrap, BeforeApplicationShu
     });
 
     client.on('error', (error) => this.logger.warn(`Relay socket: ${error.message}`));
+    const limit = setTimeout(
+      () => send({ type: 'end' }),
+      this.config.get('MAX_CALL_MS', { infer: true }),
+    );
     client.on('close', () => {
+      clearTimeout(limit);
       const save = ready
         .catch(() => undefined)
         .then(async () => {
           if (!call) return;
-          const { conversation, legId } = call;
+          const { conversation, legId, searchId } = call;
           conversation.hangUp();
-          await this.swarm.finishIntake(
+          await this.swarm.saveStudentCall(
             legId,
             outcome,
             conversation.turns,
             conversation.latenciesMs,
           );
+          if (conversation instanceof IntakeConversation) await this.swarm.intakeEnded(searchId);
+          else await this.callbacks.conversationEnded(searchId, outcome);
         })
         .catch((error) => this.logger.error(`Could not save a call: ${String(error)}`))
         .finally(() => this.saving.delete(save));
@@ -157,14 +179,33 @@ export class RelayServer implements OnApplicationBootstrap, BeforeApplicationShu
     });
   }
 
-  private converse(searchId: string, send: (message: object) => void) {
+  private intake(searchId: string, send: (message: object) => void) {
     const today = lagosDate(new Date());
     return new IntakeConversation({
       model: llmIntakeModel(this.llm, today),
       today,
-      say: (token, last) => send({ type: 'text', token, last }),
       confirm: (request) => this.swarm.startCalls(searchId, request),
-      onError: (error) => this.logger.warn(`Intake for search ${searchId}: ${String(error)}`),
+      ...this.speech(searchId, send),
     });
+  }
+
+  private async callback(searchId: string, send: (message: object) => void) {
+    const { rooms, landlordsSpokenTo } = await this.callbacks.roomsFor(searchId);
+    return new CallbackConversation({
+      options: rooms,
+      landlordsSpokenTo,
+      model: llmCallbackModel(this.llm, rooms),
+      confirm: (choice) =>
+        this.callbacks.requestInspection(searchId, rooms[choice.option - 1], choice),
+      ...this.speech(searchId, send),
+    });
+  }
+
+  private speech(searchId: string, send: (message: object) => void) {
+    return {
+      say: (token: string, last: boolean) => send({ type: 'text', token, last }),
+      onError: (error: unknown) =>
+        this.logger.warn(`Student call for search ${searchId}: ${String(error)}`),
+    };
   }
 }

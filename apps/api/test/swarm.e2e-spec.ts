@@ -8,8 +8,9 @@ import { WebSocket } from 'ws';
 import { AppModule } from '../src/app.module';
 import { seedSimulatedLandlords } from '../src/dev/seed';
 import { PrismaClient } from '../src/generated/prisma/client';
-import { LLM, type ChatRequest, type LlmClient } from '../src/llm/llm';
+import { LLM, RANK_LLM, type ChatRequest, type LlmClient } from '../src/llm/llm';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { StudentPhone } from '../src/twilio/student-phone';
 
 const PUBLIC_URL = process.env.PUBLIC_URL!;
 const TOKEN = process.env.TWILIO_AUTH_TOKEN!;
@@ -17,8 +18,16 @@ const ASK = 'A self-con in Bosso, 250k, by the end of March 2099';
 
 /** Stands in for the model on both sides of every call. */
 class FakeLlm implements LlmClient {
+  /** While set, Mrs Okafor's call never gets anywhere. */
+  stall?: Promise<void>;
+
   async *stream({ messages }: ChatRequest) {
     const { content } = messages[0];
+    if (content.startsWith('You are Mrs Okafor')) await this.stall;
+    if (content.startsWith('You are Alhaji Musa')) {
+      yield 'It is free, 240 thousand. Come on Saturday. <END>';
+      return;
+    }
     yield content.includes('intake') ? 'Tell me more.' : 'Goodbye. <END>';
   }
   json({ messages }: ChatRequest) {
@@ -31,6 +40,16 @@ class FakeLlm implements LlmClient {
         moveInBy: '2099-03-31',
       });
     }
+    if (said.includes('LANDLORD: It is free, 240')) {
+      return Promise.resolve({
+        vacant: true,
+        askingPriceNgn: 240_000,
+        inspectionSlots: ['Saturday'],
+      });
+    }
+    if (said.includes('STUDENT: The first one')) {
+      return Promise.resolve({ option: 1, time: 'Saturday' });
+    }
     return Promise.resolve(said.includes('STUDENT: Yes') ? { agreed: true } : {});
   }
 }
@@ -38,11 +57,23 @@ class FakeLlm implements LlmClient {
 let app: NestExpressApplication;
 let prisma: PrismaService;
 let port: number;
+const llm = new FakeLlm();
+/** What would have been rung, newest last. */
+const rung: Array<{ to: string; twiml: string; legId: string }> = [];
 
 beforeAll(async () => {
   const module = await Test.createTestingModule({ imports: [AppModule] })
     .overrideProvider(LLM)
-    .useValue(new FakeLlm())
+    .useValue(llm)
+    .overrideProvider(RANK_LLM)
+    .useValue(llm)
+    .overrideProvider(StudentPhone)
+    .useValue({
+      call: (to: string, twiml: string, legId: string) => {
+        rung.push({ to, twiml, legId });
+        return Promise.resolve(`CA-back-${legId}`);
+      },
+    })
     .compile();
   app = module.createNestApplication<NestExpressApplication>();
   await app.listen(0);
@@ -51,6 +82,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
+  rung.length = 0;
   await prisma.$executeRaw`TRUNCATE "Student", "Landlord" CASCADE`;
   await seedSimulatedLandlords(prisma);
 });
@@ -70,7 +102,10 @@ function dialIn(from: string, callSid: string, signature?: string) {
 
 /** Dials in and connects the way Twilio does. */
 async function call(from: string, callSid: string) {
-  const twiml = await (await dialIn(from, callSid)).text();
+  return connect(await (await dialIn(from, callSid)).text(), callSid);
+}
+
+async function connect(twiml: string, callSid: string) {
   const legId = /name="legId" value="([^"]+)"/.exec(twiml)?.[1];
   expect(twiml).toContain('url="wss://swarm.example.com/relay"');
 
@@ -121,7 +156,6 @@ it('one call creates a search and dials every simulated landlord, one a second',
     include: { student: true, callLegs: { include: { landlord: true, offer: true } } },
   });
   expect(search).toMatchObject({
-    status: 'NEGOTIATING',
     area: 'Bosso',
     roomType: 'self-con',
     budgetMaxNgn: 250_000,
@@ -142,6 +176,72 @@ it('one call creates a search and dials every simulated landlord, one a second',
     orderBy: { at: 'asc' },
   });
   expect(lines.map((line) => line.text)).toEqual(['Hello', ASK, 'Yes']);
+
+  // With every call over, the student is rung back with the one room that fits.
+  await until(() => rung.length === 1);
+  expect(rung[0].to).toBe('+12025550123');
+  expect(rung[0].twiml).toContain('Option 1: a self-con in Gidan Kwano, with Alhaji Musa');
+  expect(rung[0].twiml).not.toContain('Option 2');
+
+  const callback = await connect(rung[0].twiml, `CA-back-${rung[0].legId}`);
+  expect(await callback.say('The first one, on Saturday')).toContain('Shall I go ahead?');
+  expect(await prisma.inspection.count()).toBe(0);
+  expect(await callback.say('Yes')).toContain('not booked until Alhaji Musa confirms');
+  callback.socket.close();
+
+  await until(async () => (await prisma.searchRequest.findFirstOrThrow()).status === 'DONE');
+  expect(await prisma.inspection.findFirstOrThrow({ include: { offer: true } })).toMatchObject({
+    status: 'REQUESTED',
+    slotText: 'Saturday',
+    searchRequestId: search.id,
+    offer: { rank: 1, askingPriceNgn: 240_000 },
+  });
+});
+
+/** Runs an intake call up to the student's yes. */
+async function requestRoom(callSid: string) {
+  const student = await call('+12025550123', callSid);
+  await student.say(ASK);
+  await student.say('Yes');
+  student.socket.close();
+}
+
+it('rings back with what it has when a landlord’s call drags on', async () => {
+  let release!: () => void;
+  llm.stall = new Promise((resolve) => (release = resolve));
+  try {
+    await requestRoom('CA-slow');
+    await until(() => rung.length === 1);
+    expect(rung[0].twiml).toContain('Alhaji Musa');
+    const stuck = { landlord: { personaKey: 'okafor' } };
+    expect((await prisma.callLeg.findFirstOrThrow({ where: stuck })).status).toBe('IN_PROGRESS');
+  } finally {
+    release();
+    llm.stall = undefined;
+  }
+  await until(async () => (await prisma.callLeg.count({ where: { status: 'IN_PROGRESS' } })) === 0);
+  expect(rung).toHaveLength(1);
+});
+
+it('tries the student once more when they do not pick up', async () => {
+  await requestRoom('CA-missed');
+  await until(() => rung.length === 1);
+  const report = async (legId: string) => {
+    const path = `/twilio/status?leg=${legId}`;
+    const params = { CallSid: `CA-back-${legId}`, CallStatus: 'no-answer' };
+    const response = await fetch(`http://127.0.0.1:${port}${path}`, {
+      method: 'POST',
+      headers: { 'x-twilio-signature': sign(PUBLIC_URL + path, params) },
+      body: new URLSearchParams(params),
+    });
+    expect(response.status).toBe(204);
+  };
+  await report(rung[0].legId);
+  await report(rung[0].legId); // Twilio can repeat itself.
+  await until(() => rung.length === 2);
+  await report(rung[1].legId);
+  await until(async () => (await prisma.searchRequest.findFirstOrThrow()).status === 'FAILED');
+  expect(rung).toHaveLength(2);
 });
 
 it('marks the search failed when the student hangs up early', async () => {

@@ -69,4 +69,22 @@ describe('FireworksClient', () => {
     for await (const piece of client.stream({ messages })) void piece;
     expect(JSON.parse(sent)).toMatchObject({ reasoning_effort: 'none' });
   });
+
+  it('leaves thinking to the model when asked to, with room to do it', async () => {
+    let sent = '';
+    await serve((req, res) => {
+      req.on('data', (d) => (sent += d));
+      req.on('end', () => res.end(JSON.stringify({ choices: [{ message: { content: '{}' } }] })));
+    });
+    const { port } = server.address() as AddressInfo;
+    const client = new FireworksClient({
+      apiKey: 'k',
+      model: 'm',
+      baseUrl: `http://127.0.0.1:${port}`,
+      thinking: true,
+    });
+    await client.json({ messages });
+    expect(JSON.parse(sent)).not.toHaveProperty('reasoning_effort');
+    expect((JSON.parse(sent) as { max_tokens: number }).max_tokens).toBeGreaterThan(4_000);
+  });
 });

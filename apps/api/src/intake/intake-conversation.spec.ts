@@ -104,7 +104,7 @@ describe('IntakeConversation', () => {
     release();
     await first;
     expect(spoken()).toBe('One');
-    expect(conversation.request.area).toBe('Bosso');
+    expect(conversation.state.area).toBe('Bosso');
   });
 
   it('ends when the model says goodbye', async () => {
