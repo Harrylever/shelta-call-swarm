@@ -47,6 +47,14 @@ function agrees(text: string): boolean {
   return YES.test(said) && !NO.test(said.replaceAll(/no (problem|wahala)/g, ''));
 }
 
+/** The amounts someone said in an answer, plus those in the question if they plainly agreed. */
+export function amountsSettled(question: string, answer: string): Set<number> {
+  return new Set([
+    ...extractNairaAmounts(answer),
+    ...(agrees(answer) ? extractNairaAmounts(question) : []),
+  ]);
+}
+
 /** An inspection time has to name a day, a part of one, or an hour. */
 const NAMES_A_TIME = /day|morning|afternoon|evening|tomorrow|weekend|\d|\bnoon\b/i;
 
@@ -56,10 +64,7 @@ const NAMES_A_TIME = /day|morning|afternoon|evening|tomorrow|weekend|\d|\bnoon\b
  * a room with a later move-in date is never free now.
  */
 export function applyFacts(offer: Offer, facts: Facts, exchange: Exchange): Offer {
-  const said = new Set(extractNairaAmounts(exchange.landlord));
-  if (agrees(exchange.landlord)) {
-    for (const amount of extractNairaAmounts(exchange.caller)) said.add(amount);
-  }
+  const said = amountsSettled(exchange.caller, exchange.landlord);
   const heard = (price: number | null | undefined) =>
     price != null && said.has(price) ? price : null;
 

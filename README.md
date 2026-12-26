@@ -12,11 +12,17 @@ student housing product.
 
 Working now:
 
+- The student's intake call over Twilio ConversationRelay: it takes the request, reads it back, and
+  calls nobody until the student says yes
+- A queue that dials one landlord a second, up to eight. For now it only reaches the simulated
+  landlords, in text
 - The caller agent, five simulated landlords, and a text-only mode where they negotiate
 - Offer extraction, which only records a price the landlord said or plainly agreed to
-- The database schema and a health check
+- Limits on the public line: 3 searches a day per caller and 20 in all, and only numbers it can ring
+  back (US, Canada, Nigeria)
 
-Not built yet: phone calls, the dial queue, ranking, the callback to the student, and the live
+Tested with a stand-in for Twilio, not yet with a real phone call. Not built yet: landlord calls
+over the phone, ranking, the callback to the student, and the live
 board, which is only a placeholder page.
 
 ## Run it
@@ -45,13 +51,22 @@ Each call is checked against what that landlord was hiding, and the command fail
 One run makes about 100 model requests in 15 seconds, so runs back to back can hit Fireworks' rate
 limit. Options: `--persona musa`, `--budget 250000`, `--move-in-by 2027-01-31`, `--today 2027-01-11`.
 
-To run the API and the board, with `apps/api/.env` in place:
+To run the whole service, with `apps/api/.env` in place:
 
 ```bash
 docker compose up -d
 pnpm --filter api db:migrate:deploy
+pnpm --filter api db:seed
 pnpm dev:api
 ```
+
+Then call it without a phone. This does what Twilio does, with typed lines in place of speech:
+
+```bash
+pnpm phone
+```
+
+The board runs on its own:
 
 ```bash
 pnpm dev:board
@@ -59,10 +74,20 @@ pnpm dev:board
 
 The API is on port 4000 (`/health`) and the board on port 3000.
 
+To take real calls, set `PUBLIC_URL` to the service's public https address and `TWILIO_AUTH_TOKEN` to
+the account's token, and point the Twilio number's voice webhook at `POST /twilio/voice`.
+
 ## Checks
 
 ```bash
 pnpm test && pnpm typecheck && pnpm build
+```
+
+The end-to-end tests need a throwaway Postgres database, which they empty, and Redis. Set
+`TEST_DATABASE_URL` (with the migrations applied) and `TEST_REDIS_URL`, then:
+
+```bash
+pnpm --filter api test:e2e
 ```
 
 ## Layout
@@ -70,6 +95,9 @@ pnpm test && pnpm typecheck && pnpm build
 | Path | What it holds |
 | --- | --- |
 | `apps/api/src/call` | The conversation: negotiator prompt, turn loop, offer and price reading |
+| `apps/api/src/intake` | The student's call: what they need, the read-back, their yes |
+| `apps/api/src/swarm` | Who may be called, the daily limits, the dial queue |
+| `apps/api/src/twilio` | The voice webhook and the ConversationRelay socket |
 | `apps/api/src/personas` | The simulated landlords and what a good call finds out about each |
 | `apps/api/src/sim` | The text-only mode |
 | `apps/api/src/llm` | The Fireworks client |

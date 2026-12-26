@@ -8,23 +8,32 @@
     "start:dev": "nest start --watch",
     "start:prod": "node dist/main",
     "test": "jest",
-    "typecheck": "tsc --noEmit",
+    "test:e2e": "jest --config test/jest-e2e.json",
+    "typecheck": "tsc --noEmit && tsc -p test",
     "sim": "tsx src/sim/cli.ts",
+    "phone": "tsx src/dev/phone.ts",
+    "db:seed": "tsx src/dev/seed-cli.ts",
     "db:migrate": "prisma migrate dev",
     "db:migrate:deploy": "prisma migrate deploy"
   },
   "dependencies": {
+    "@nestjs/bullmq": "^11.0.5",
     "@nestjs/common": "^11.1.0",
     "@nestjs/config": "^4.0.4",
     "@nestjs/core": "^11.1.0",
     "@nestjs/platform-express": "^11.1.0",
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
+    "bullmq": "^5.81.6",
     "dotenv": "^17.4.2",
+    "ioredis": "^5.11.1",
+    "libphonenumber-js": "^1.13.19",
     "pg": "^8.21.0",
     "prisma": "^7.10.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
+    "twilio": "^6.4.1",
+    "ws": "^8.23.4",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -34,6 +43,7 @@
     "@types/node": "^22.10.7",
     "@types/pg": "^8.20.0",
     "@types/supertest": "^6.0.2",
+    "@types/ws": "^8.18.2",
     "jest": "^30.0.0",
     "supertest": "^7.0.0",
     "ts-jest": "^29.4.0",
@@ -43,8 +53,14 @@
   "jest": {
     "rootDir": "src",
     "testRegex": ".*\\.spec\\.ts$",
-    "moduleFileExtensions": ["js", "json", "ts"],
-    "transform": { "^.+\\.ts$": "ts-jest" },
+    "moduleFileExtensions": [
+      "js",
+      "json",
+      "ts"
+    ],
+    "transform": {
+      "^.+\\.ts$": "ts-jest"
+    },
     "testEnvironment": "node"
   }
 }

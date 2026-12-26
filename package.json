@@ -9,6 +9,7 @@
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck",
     "sim": "pnpm --filter api --silent sim",
+    "phone": "pnpm --filter api --silent phone",
     "dev:api": "pnpm --filter api start:dev",
     "dev:board": "pnpm --filter board dev"
   }

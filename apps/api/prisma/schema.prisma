@@ -69,11 +69,14 @@ model SearchRequest {
   moveInBy     DateTime?    @db.Date
   status       SearchStatus @default(INTAKE)
   createdAt    DateTime     @default(now())
+  /// When the student agreed and the landlord calls were queued.
+  dialedAt     DateTime?
   callLegs     CallLeg[]
   inspections  Inspection[]
 
-  // Serves the per-caller daily limit.
-  @@index([studentId, createdAt])
+  // For the daily limits, in all and per caller.
+  @@index([dialedAt])
+  @@index([studentId, dialedAt])
 }
 
 /// Real landlords are entered by hand, only after a written yes.

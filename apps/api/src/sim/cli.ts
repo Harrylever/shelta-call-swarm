@@ -3,6 +3,7 @@ import { parseArgs } from 'node:util';
 import { describeOffer } from '../call/negotiator';
 import type { TextCallResult } from '../call/text-call';
 import { FireworksClient } from '../llm/fireworks';
+import { median } from '../median';
 import { findPersona, personas, type Persona } from '../personas/personas';
 import { liveCall } from './live';
 import { offlineCall } from './offline';
@@ -36,10 +37,6 @@ function chooseCall(): (persona: Persona) => Promise<TextCallResult> {
   const llm = new FireworksClient({ apiKey, model });
   const student = { budgetMaxNgn, moveInBy: values['move-in-by'], today: values.today };
   return (persona) => liveCall(llm, persona, student);
-}
-
-function median(numbers: number[]): number | undefined {
-  return numbers.sort((a, b) => a - b)[Math.floor(numbers.length / 2)];
 }
 
 function report(persona: Persona, result: TextCallResult): boolean {

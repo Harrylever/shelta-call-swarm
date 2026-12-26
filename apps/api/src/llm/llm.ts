@@ -16,3 +16,6 @@ export interface LlmClient {
   /** The reply parsed as JSON. Its shape is not checked. */
   json(request: ChatRequest): Promise<unknown>;
 }
+
+/** What Nest provides the LlmClient under. */
+export const LLM = Symbol('LlmClient');
