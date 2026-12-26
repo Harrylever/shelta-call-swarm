@@ -2,7 +2,7 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { Injectable } from '@nestjs/common';
 import type { Queue } from 'bullmq';
 import { BoardFeed } from '../board/board-feed';
-import type { Prisma } from '../generated/prisma/client';
+import type { CallLegKind, Prisma } from '../generated/prisma/client';
 import type { CallOutcome, StudentTurn } from '../call/student-conversation';
 import { Config } from '../config';
 import type { CompleteRequest } from '../intake/request';
@@ -64,22 +64,21 @@ export class SwarmService {
     return { legId: callLegs[0].id };
   }
 
-  /** Claims a student's call for one socket. Null if it is unknown or already taken. */
-  async claimStudentCall(
+  /** Claims a call for one socket. Null if it is unknown or already taken. */
+  async claimCall(
     legId: string,
     twilioCallSid: string,
-  ): Promise<{ searchId: string; kind: 'STUDENT_INTAKE' | 'STUDENT_CALLBACK' } | null> {
+  ): Promise<{ searchId: string; kind: CallLegKind } | null> {
     const [leg] = await this.prisma.callLeg.updateManyAndReturn({
       where: {
         id: legId,
         status: 'RINGING',
-        kind: { in: ['STUDENT_INTAKE', 'STUDENT_CALLBACK'] },
-        // A callback can be picked up before its SID is saved.
-        OR: [{ twilioCallSid }, { twilioCallSid: null, kind: 'STUDENT_CALLBACK' }],
+        // A call we placed can be picked up before its SID is saved.
+        OR: [{ twilioCallSid }, { twilioCallSid: null, kind: { not: 'STUDENT_INTAKE' } }],
       },
-      data: { status: 'IN_PROGRESS', startedAt: new Date() },
+      data: { status: 'IN_PROGRESS', twilioCallSid, startedAt: new Date() },
     });
-    if (!leg || leg.kind === 'LANDLORD') return null;
+    if (!leg) return null;
     this.feed.changed(leg.searchRequestId);
     return { searchId: leg.searchRequestId, kind: leg.kind };
   }

@@ -18,4 +18,5 @@ Object.assign(process.env, {
   RANK_AFTER_MS: '8000',
   CALLBACK_RETRY_MS: '100',
   SPEECH_MS_PER_WORD: '1',
+  TWILIO_PHONE_NUMBER: '+15005550100',
 });

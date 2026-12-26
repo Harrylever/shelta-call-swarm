@@ -1,4 +1,4 @@
-import { callRefusal, chooseLandlords, type Candidate } from './choose-landlords';
+import { callRefusal, chooseLandlords, listingFor, type Candidate } from './choose-landlords';
 
 const noonInLagos = new Date('2027-01-24T11:00:00Z');
 const landlord = (id: string, partial: Partial<Candidate> = {}): Candidate => ({
@@ -56,5 +56,18 @@ describe('chooseLandlords', () => {
   });
   it('stops at eight', () => {
     expect(ids(Array.from({ length: 12 }, (_, i) => landlord(`l${i}`)))).toHaveLength(8);
+  });
+});
+
+describe('listingFor', () => {
+  const listings = [
+    { area: 'Tunga', roomType: 'single room' },
+    { area: 'Bosso', roomType: 'self-con' },
+  ];
+  it('asks a landlord about the room that matches', () => {
+    expect(listingFor(listings, { area: 'bosso', roomType: 'any' })).toBe(listings[1]);
+  });
+  it('falls back to their first room', () => {
+    expect(listingFor(listings, { area: 'Chanchaga', roomType: 'any' })).toBe(listings[0]);
   });
 });

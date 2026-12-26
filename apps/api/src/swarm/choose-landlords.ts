@@ -50,5 +50,9 @@ interface Wanted {
 export const listingMatches = (listing: Wanted, request: Wanted) =>
   same(request.area, listing.area) && same(request.roomType, listing.roomType);
 
+/** The room to ask a landlord about: the one that matches, or else their first. */
+export const listingFor = <T extends Wanted>(listings: T[], request: Wanted): T | undefined =>
+  listings.find((listing) => listingMatches(listing, request)) ?? listings[0];
+
 const same = (wanted: string, actual: string) =>
   wanted.toLowerCase() === 'any' || wanted.toLowerCase() === actual.toLowerCase();

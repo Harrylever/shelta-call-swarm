@@ -8,15 +8,24 @@ export class TwilioSignature {
 
   /** The address Twilio is given for the relay socket, and signs. */
   get relayUrl(): string {
-    return `${this.config.get('PUBLIC_URL', { infer: true }).replace(/^http/, 'ws')}/relay`;
+    return this.socketUrl('/relay');
+  }
+
+  /** The same for the simulated landlords' side of a call. */
+  get simulatedRelayUrl(): string {
+    return this.socketUrl('/landlord-sim/relay');
   }
 
   isWebhookValid(signature: string | undefined, path: string, params: object): boolean {
     return this.isValid(signature, this.config.get('PUBLIC_URL', { infer: true }) + path, params);
   }
 
-  isRelayValid(signature: string | undefined): boolean {
-    return this.isValid(signature, this.relayUrl, {});
+  isSocketValid(signature: string | undefined, path: string): boolean {
+    return this.isValid(signature, this.socketUrl(path), {});
+  }
+
+  private socketUrl(path: string): string {
+    return this.config.get('PUBLIC_URL', { infer: true }).replace(/^http/, 'ws') + path;
   }
 
   private isValid(signature: string | undefined, url: string, params: object): boolean {

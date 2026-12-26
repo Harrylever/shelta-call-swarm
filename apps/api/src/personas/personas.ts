@@ -4,6 +4,8 @@ import { END_MARKER } from '../call/text-call';
 /** A simulated landlord. The people, rooms and prices are fictional. */
 export interface Persona {
   key: string;
+  /** An ElevenLabs voice, for when they are called by phone. */
+  voice: string;
   name: string;
   area: string;
   roomType: string;
@@ -22,6 +24,7 @@ const inMonth = (offer: Offer, month: string) => offer.moveInDate?.slice(5, 7) =
 export const personas: readonly Persona[] = [
   {
     key: 'musa',
+    voice: 'pNInz6obpgDQGcFmaJgB', // Adam
     name: 'Alhaji Musa',
     area: 'Gidan Kwano',
     roomType: 'self-con',
@@ -43,6 +46,7 @@ export const personas: readonly Persona[] = [
   },
   {
     key: 'okafor',
+    voice: '21m00Tcm4TlvDq8ikWAM', // Rachel
     name: 'Mrs Okafor',
     area: 'Bosso',
     roomType: 'room and parlour',
@@ -61,6 +65,7 @@ export const personas: readonly Persona[] = [
   },
   {
     key: 'danjuma',
+    voice: 'ErXwobaYiN019PkySvjV', // Antoni
     name: 'Mr Danjuma',
     area: 'Tunga',
     roomType: 'self-con',
@@ -79,6 +84,7 @@ export const personas: readonly Persona[] = [
   },
   {
     key: 'sule',
+    voice: 'TxGEqnHWrfWFTfGW9XjX', // Josh
     name: 'Caretaker Sule',
     area: 'Bosso',
     roomType: 'self-con',
@@ -99,6 +105,7 @@ export const personas: readonly Persona[] = [
   },
   {
     key: 'bello',
+    voice: 'EXAVITQu4vr4xnSDxMaL', // Bella
     name: 'Hajiya Bello',
     area: 'Gidan Kwano',
     roomType: 'self-con',

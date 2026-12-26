@@ -6,7 +6,7 @@ import { text } from 'node:stream/consumers';
 import { parseArgs } from 'node:util';
 import { getExpectedTwilioSignature } from 'twilio/lib/webhooks/webhooks';
 import { WebSocket } from 'ws';
-import { LOCAL_PHONE_URL } from '../twilio/student-phone';
+import { LOCAL_PHONE_URL } from '../twilio/phone';
 
 /**
  * Calls the student line without a phone, then waits to be called back. It

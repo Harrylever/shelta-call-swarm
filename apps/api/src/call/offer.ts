@@ -21,6 +21,7 @@ export const factsSchema = z.object({
   moveInDate: z.iso.date().nullish(),
   conditions: z.array(z.string()).nullish(),
   inspectionSlots: z.array(z.string()).nullish(),
+  doNotCall: z.boolean().nullish(),
 });
 export type Facts = z.infer<typeof factsSchema>;
 

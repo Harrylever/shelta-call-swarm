@@ -58,6 +58,7 @@ export class DialProcessor extends WorkerHost {
       });
     }
     this.feed.changed(leg.searchRequestId);
+    // Does nothing while any landlord is still on the phone.
     await this.swarm.landlordCallEnded(leg.searchRequestId);
   }
 }

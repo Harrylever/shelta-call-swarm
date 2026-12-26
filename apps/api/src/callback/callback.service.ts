@@ -9,8 +9,9 @@ import { PrismaService } from '../prisma/prisma.service';
 import { misfit, priceOf, rankOffers } from '../ranking/rank-offers';
 import { requestOf, toRankable } from '../ranking/stored-offers';
 import { SEARCH_QUEUE, type SearchJob } from '../swarm/queues';
+import { missedStatus } from '../twilio/call-status';
 import { conversationTwiml, sayAndHangUpTwiml } from '../twilio/conversation-twiml';
-import { StudentPhone } from '../twilio/student-phone';
+import { Phone } from '../twilio/phone';
 import { TwilioSignature } from '../twilio/twilio-signature';
 import {
   callbackOpening,
@@ -21,8 +22,6 @@ import {
 
 /** The student is rung once more if they miss the first call. */
 const MAX_CALLBACKS = 2;
-/** How Twilio reports a call that nobody answered. */
-const MISSED = new Set(['no-answer', 'busy', 'failed', 'canceled']);
 
 /** From the landlords' answers to the student hearing them. */
 @Injectable()
@@ -32,7 +31,7 @@ export class CallbackService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly feed: BoardFeed,
-    private readonly phone: StudentPhone,
+    private readonly phone: Phone,
     private readonly signature: TwilioSignature,
     private readonly config: Config,
     @Inject(RANK_LLM) private readonly llm: LlmClient,
@@ -98,7 +97,7 @@ export class CallbackService {
             callbackOpening(rooms, landlordsSpokenTo),
           )
         : sayAndHangUpTwiml(nothingFound(landlordsSpokenTo));
-      const twilioCallSid = await this.phone.call(student.phone, twiml, leg.id);
+      const twilioCallSid = await this.phone.callStudent(student.phone, twiml, leg.id);
       await this.prisma.callLeg.update({ where: { id: leg.id }, data: { twilioCallSid } });
     } catch (error) {
       this.logger.error(`Callback ${leg.id} could not be placed: ${String(error)}`);
@@ -108,14 +107,14 @@ export class CallbackService {
 
   /** Twilio's last word on a callback. It may come twice. */
   async callEnded(callLegId: string, twilioStatus: string): Promise<void> {
-    const missed = MISSED.has(twilioStatus);
+    const missed = missedStatus(twilioStatus);
     if (!missed && twilioStatus !== 'completed') return;
 
     // A callback that reached the socket is past ringing, and is closed there.
     const [leg] = await this.prisma.callLeg.updateManyAndReturn({
       where: { id: callLegId, kind: 'STUDENT_CALLBACK', status: 'RINGING' },
       data: {
-        status: !missed ? 'COMPLETED' : twilioStatus === 'failed' ? 'FAILED' : 'NO_ANSWER',
+        status: missed ?? 'COMPLETED',
         endedAt: new Date(),
       },
     });

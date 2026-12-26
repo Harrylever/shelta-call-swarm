@@ -14,8 +14,10 @@ Working now:
 
 - The student's intake call over Twilio ConversationRelay: it takes the request, reads it back, and
   calls nobody until the student says yes
-- A queue that dials one landlord a second, up to eight. For now it only reaches the simulated
-  landlords, in text
+- A queue that dials one landlord a second, up to eight
+- Landlord calls over the phone: the agent says it is an AI, can be interrupted, hangs up on
+  voicemail, and never rings a landlord again who asks for that
+- Simulated landlords who answer on Twilio numbers of their own, or in text until they have one
 - The caller agent, five simulated landlords, and a text-only mode where they negotiate
 - Offer extraction, which only records a price the landlord said or plainly agreed to
 - Ranking: code keeps the rooms within budget and free in time, and a model orders them. It starts
@@ -27,8 +29,8 @@ Working now:
 - Limits on the public line: 3 searches a day per caller and 20 in all, and only numbers it can ring
   back (US, Canada, Nigeria)
 
-Tested with a stand-in for Twilio, not yet with a real phone call. Not built yet: landlord calls
-over the phone, and telling the landlord about an inspection request.
+Tested with a stand-in for Twilio, not yet with a real phone call. Not built yet:
+telling the landlord about an inspection request.
 
 ## Run it
 
@@ -81,8 +83,18 @@ pnpm dev:board
 The API is on port 4000 (`/health`) and the board on port 3000.
 
 To take real calls, set `PUBLIC_URL` to the service's public https address and `TWILIO_AUTH_TOKEN` to
-the account's token, and point the Twilio number's voice webhook at `POST /twilio/voice`. For callbacks to ring real phones,
-also set `TWILIO_ACCOUNT_SID` and `TWILIO_PHONE_NUMBER`.
+the account's token, and point the Twilio number's voice webhook at `POST /twilio/voice`. To place calls, also set
+`TWILIO_ACCOUNT_SID` and `TWILIO_PHONE_NUMBER`. From then on callbacks and landlord calls ring real
+phones.
+
+Who is called, and how:
+
+- **Simulated landlords** are called in text until they have a Twilio number each. Point those
+  numbers' voice webhooks at `POST /landlord-sim/voice`, list them in `SIMULATED_LANDLORD_NUMBERS`,
+  and run `pnpm --filter api db:seed` again. They only pick up for `TWILIO_PHONE_NUMBER`.
+- **Real landlords** are added by hand to the `Landlord` and `Listing` tables, for example with
+  `pnpm --filter api exec prisma studio`. They are rung only if `aiCallConsentAt` is set, from the
+  date of their written yes, and only between 8 AM and 8 PM in Lagos.
 
 ## Checks
 
@@ -103,10 +115,10 @@ pnpm --filter api test:e2e
 | --- | --- |
 | `apps/api/src/call` | The conversation: negotiator prompt, turn loop, offer and price reading |
 | `apps/api/src/intake` | The student's call: what they need, the read-back, their yes |
-| `apps/api/src/swarm` | Who may be called, the daily limits, the dial queue |
+| `apps/api/src/swarm` | Who may be called, the daily limits, the dial queue, the landlord calls |
 | `apps/api/src/ranking` | Which rooms fit, and in what order |
 | `apps/api/src/callback` | The call back to the student, and the inspection request |
-| `apps/api/src/twilio` | The voice webhook and the ConversationRelay socket |
+| `apps/api/src/twilio` | The Twilio webhooks, placing calls, and the ConversationRelay socket |
 | `apps/api/src/personas` | The simulated landlords and what a good call finds out about each |
 | `apps/api/src/sim` | The text-only mode |
 | `apps/api/src/llm` | The Fireworks client |

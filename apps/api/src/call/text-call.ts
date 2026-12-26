@@ -11,7 +11,11 @@ export interface Turn {
 }
 
 /** Streams the next reply, given the call and the offer so far. */
-export type Speaker = (turns: readonly Turn[], offer: Offer) => AsyncIterable<string>;
+export type Speaker = (
+  turns: readonly Turn[],
+  offer: Offer,
+  signal?: AbortSignal,
+) => AsyncIterable<string>;
 
 /** Reads the facts out of one landlord turn, given what was known before it. */
 export type Extractor = (exchange: Exchange, offer: Offer) => Promise<Facts>;

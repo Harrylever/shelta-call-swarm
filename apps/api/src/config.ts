@@ -11,7 +11,7 @@ const schema = z.object({
   FIREWORKS_API_KEY: z.string().min(1),
   FIREWORKS_LIVE_MODEL: z.string().min(1),
   FIREWORKS_RANK_MODEL: z.string().min(1),
-  /** The account and number that ring students back. Without them, `pnpm phone` is rung. */
+  /** The account and number that place calls. Without them, `pnpm phone` is rung. */
   TWILIO_ACCOUNT_SID: z.string().optional(),
   TWILIO_PHONE_NUMBER: z.string().optional(),
   /** Slow landlord calls are not waited for after this. The student was told five minutes. */

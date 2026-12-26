@@ -51,6 +51,18 @@ describe('llmSpeaker', () => {
   });
 });
 
+it('leaves out a turn cut off before a word was heard, and can be stopped', async () => {
+  const llm = new RecordingLlm();
+  const { signal } = new AbortController();
+  const turns: Turn[] = [
+    { speaker: 'caller', text: '' },
+    { speaker: 'landlord', text: 'Hello?' },
+  ];
+  await drain(llmSpeaker(llm, { self: 'caller', system: () => 'P' })(turns, emptyOffer(), signal));
+  expect(llm.requests[0].messages.map((m) => m.content)).toEqual(['P', 'Hello?']);
+  expect(llm.requests[0].signal).toBe(signal);
+});
+
 describe('llmExtractor', () => {
   it('returns checked facts', async () => {
     const extract = llmExtractor(new RecordingLlm({ vacant: true }), '2027-01-11');

@@ -14,9 +14,12 @@ import { LLM, RANK_LLM } from './llm/llm';
 import { PrismaService } from './prisma/prisma.service';
 import { DialProcessor } from './swarm/dial.processor';
 import { Dialer, TextDialer } from './swarm/dialer';
+import { LandlordCalls } from './swarm/landlord-calls';
 import { DIAL_QUEUE, SEARCH_QUEUE } from './swarm/queues';
 import { SwarmService } from './swarm/swarm.service';
-import { LocalPhone, StudentPhone, TwilioPhone } from './twilio/student-phone';
+import { LandlordSimController } from './twilio/landlord-sim.controller';
+import { LocalPhone, Phone, TwilioPhone } from './twilio/phone';
+import { RelayCalls } from './twilio/relay-calls';
 import { RelayServer } from './twilio/relay.server';
 import { TwilioSignature } from './twilio/twilio-signature';
 import { TwilioController } from './twilio/twilio.controller';
@@ -40,7 +43,7 @@ class SettingsModule {}
     }),
     BullModule.registerQueue({ name: DIAL_QUEUE }, { name: SEARCH_QUEUE }),
   ],
-  controllers: [HealthController, TwilioController, BoardController],
+  controllers: [HealthController, TwilioController, LandlordSimController, BoardController],
   providers: [
     PrismaService,
     BoardFeed,
@@ -49,8 +52,11 @@ class SettingsModule {}
     DialProcessor,
     CallbackService,
     SearchProcessor,
-    { provide: Dialer, useClass: TextDialer },
+    TextDialer,
+    LandlordCalls,
+    Dialer,
     TwilioSignature,
+    RelayCalls,
     RelayServer,
     {
       provide: LLM,
@@ -72,7 +78,7 @@ class SettingsModule {}
         }),
     },
     {
-      provide: StudentPhone,
+      provide: Phone,
       inject: [Config],
       useFactory: (config: Config) => {
         const accountSid = config.get('TWILIO_ACCOUNT_SID', { infer: true });

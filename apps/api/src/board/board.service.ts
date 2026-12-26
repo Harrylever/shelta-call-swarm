@@ -13,6 +13,7 @@ import type { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { misfit, missingFrom, priceOf } from '../ranking/rank-offers';
 import { requestOf, toRankable } from '../ranking/stored-offers';
+import { listingFor } from '../swarm/choose-landlords';
 import { BoardFeed } from './board-feed';
 import type { BoardAsk, BoardCall, BoardState, BoardSummary } from './board-state';
 
@@ -143,7 +144,8 @@ function toBoardState(search: Search): BoardState {
 
 function toBoardCall(leg: Search['callLegs'][number], ask: BoardAsk | null): BoardCall {
   const { landlord, offer } = leg;
-  const listing = offer?.listing ?? landlord?.listings[0];
+  const rooms = landlord?.listings ?? [];
+  const listing = offer?.listing ?? (ask ? listingFor(rooms, ask) : rooms[0]);
   const rankable = offer && toRankable(offer);
   return {
     id: leg.id,

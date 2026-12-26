@@ -11,7 +11,8 @@ import { seedSimulatedLandlords } from '../src/dev/seed';
 import { PrismaClient } from '../src/generated/prisma/client';
 import { LLM, RANK_LLM, type ChatRequest, type LlmClient } from '../src/llm/llm';
 import { PrismaService } from '../src/prisma/prisma.service';
-import { StudentPhone } from '../src/twilio/student-phone';
+import { Dialer } from '../src/swarm/dialer';
+import { Phone } from '../src/twilio/phone';
 
 const PUBLIC_URL = process.env.PUBLIC_URL!;
 const TOKEN = process.env.TWILIO_AUTH_TOKEN!;
@@ -64,7 +65,14 @@ let prisma: PrismaService;
 let port: number;
 const llm = new FakeLlm();
 /** What would have been rung, newest last. */
-const rung: Array<{ to: string; twiml: string; legId: string }> = [];
+const rung: Ring[] = [];
+const landlordsRung: Array<Ring & { detectVoicemail: boolean }> = [];
+const hungUp: string[] = [];
+interface Ring {
+  to: string;
+  twiml: string;
+  legId: string;
+}
 
 beforeAll(async () => {
   const module = await Test.createTestingModule({ imports: [AppModule] })
@@ -72,11 +80,19 @@ beforeAll(async () => {
     .useValue(llm)
     .overrideProvider(RANK_LLM)
     .useValue(llm)
-    .overrideProvider(StudentPhone)
+    .overrideProvider(Phone)
     .useValue({
-      call: (to: string, twiml: string, legId: string) => {
+      callStudent: (to: string, twiml: string, legId: string) => {
         rung.push({ to, twiml, legId });
         return Promise.resolve(`CA-back-${legId}`);
+      },
+      callLandlord: (to: string, twiml: string, legId: string, options: { detectVoicemail: boolean }) => {
+        landlordsRung.push({ to, twiml, legId, ...options });
+        return Promise.resolve(`CA-out-${legId}`);
+      },
+      hangUp: (callSid: string) => {
+        hungUp.push(callSid);
+        return Promise.resolve();
       },
     })
     .compile();
@@ -87,22 +103,24 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  rung.length = 0;
+  rung.length = landlordsRung.length = hungUp.length = 0;
   await prisma.$executeRaw`TRUNCATE "Student", "Landlord" CASCADE`;
   await seedSimulatedLandlords(prisma);
 });
 
 const sign = (url: string, params = {}) => getExpectedTwilioSignature(TOKEN, url, params);
 
-function dialIn(from: string, callSid: string, signature?: string) {
-  const params = { From: from, To: '+12025550100', CallSid: callSid };
-  return fetch(`http://127.0.0.1:${port}/twilio/voice`, {
+function post(path: string, params: Record<string, string>, signature?: string) {
+  return fetch(`http://127.0.0.1:${port}${path}`, {
     method: 'POST',
-    headers: {
-      'x-twilio-signature': signature ?? sign(`${PUBLIC_URL}/twilio/voice`, params),
-    },
+    headers: { 'x-twilio-signature': signature ?? sign(PUBLIC_URL + path, params) },
     body: new URLSearchParams(params),
   });
+}
+
+function dialIn(from: string, callSid: string, signature?: string) {
+  const params = { From: from, To: '+12025550100', CallSid: callSid };
+  return post('/twilio/voice', params, signature);
 }
 
 /** Dials in and connects the way Twilio does. */
@@ -110,22 +128,23 @@ async function call(from: string, callSid: string) {
   return connect(await (await dialIn(from, callSid)).text(), callSid);
 }
 
-async function connect(twiml: string, callSid: string) {
-  const legId = /name="legId" value="([^"]+)"/.exec(twiml)?.[1];
-  expect(twiml).toContain('url="wss://swarm.example.com/relay"');
+async function connect(twiml: string, callSid: string, path = '/relay') {
+  const [, name, value] = /name="([^"]+)" value="([^"]+)"/.exec(twiml)!;
+  expect(twiml).toContain(`url="wss://swarm.example.com${path}"`);
 
-  const socket = new WebSocket(`ws://127.0.0.1:${port}/relay`, {
-    headers: { 'x-twilio-signature': sign('wss://swarm.example.com/relay') },
+  const socket = new WebSocket(`ws://127.0.0.1:${port}${path}`, {
+    headers: { 'x-twilio-signature': sign(`wss://swarm.example.com${path}`) },
   });
   const inbox: Array<Record<string, unknown>> = [];
   socket.on('message', (data) => inbox.push(JSON.parse(String(data)) as Record<string, unknown>));
   await once(socket, 'open');
   const send = (message: object) => socket.send(JSON.stringify(message));
-  send({ type: 'setup', callSid, customParameters: { legId } });
+  send({ type: 'setup', callSid, customParameters: { [name]: value } });
 
   return {
     socket,
     inbox,
+    send,
     async say(voicePrompt: string) {
       inbox.length = 0;
       send({ type: 'prompt', voicePrompt, lang: 'en-US', last: true });
@@ -258,11 +277,9 @@ it('tries the student once more when they do not pick up', async () => {
   await until(() => rung.length === 1);
   const report = async (legId: string) => {
     const path = `/twilio/status?leg=${legId}`;
-    const params = { CallSid: `CA-back-${legId}`, CallStatus: 'no-answer' };
-    const response = await fetch(`http://127.0.0.1:${port}${path}`, {
-      method: 'POST',
-      headers: { 'x-twilio-signature': sign(PUBLIC_URL + path, params) },
-      body: new URLSearchParams(params),
+    const response = await post(path, {
+      CallSid: `CA-back-${legId}`,
+      CallStatus: 'no-answer',
     });
     expect(response.status).toBe(204);
   };
@@ -379,6 +396,159 @@ it('allows 20 swarms a day in all, counted again when the student says yes', asy
   expect(await prisma.callLeg.count({ where: { kind: 'LANDLORD' } })).toBe(0);
   student.socket.close();
   await until(async () => (await prisma.callLeg.count({ where: { status: 'COMPLETED' } })) === 1);
+});
+
+const OURS = process.env.TWILIO_PHONE_NUMBER!;
+
+it('holds a whole call over the phone, with the simulated landlord on his own number', async () => {
+  const numbers = { musa: '+15005550001', adamu: '+15005550002' };
+  await seedSimulatedLandlords(prisma, numbers);
+  expect(await prisma.landlord.count()).toBe(6);
+  await requestRoom('CA-by-phone');
+  await until(() => landlordsRung.length === 2);
+  const musa = landlordsRung.find((ring) => ring.to === numbers.musa)!;
+  const adamu = landlordsRung.find((ring) => ring.to === numbers.adamu)!;
+  expect(musa.detectVoicemail).toBe(false);
+
+  // Twilio asks each number what to do with the call.
+  const answer = async (To: string, From = OURS) =>
+    (await post('/landlord-sim/voice', { From, To, CallSid: 'CA-in' })).text();
+  expect(await answer(numbers.adamu)).toContain('<Reject reason="busy"/>');
+  expect(await answer(numbers.musa, '+12025550123')).toContain('<Reject');
+  await post(`/twilio/status?leg=${adamu.legId}`, { CallSid: 'CA', CallStatus: 'busy' });
+
+  const caller = await connect(musa.twiml, `CA-out-${musa.legId}`);
+  const landlord = await connect(await answer(numbers.musa), 'CA-in', '/landlord-sim/relay');
+  const heard = await landlord.say(/welcomeGreeting="([^"]+)"/.exec(musa.twiml)![1]);
+  expect(heard).toBe('It is free, 240 thousand. Come on Saturday. ');
+  expect(await caller.say(heard)).toBe('Goodbye. ');
+  await until(() => caller.inbox.some((message) => message.type === 'end'));
+  caller.socket.close();
+  landlord.socket.close();
+
+  // Ranked once the phone calls and the text ones are all over.
+  await until(() => rung.length === 1);
+  expect(rung[0].twiml).toContain('Alhaji Musa');
+  const leg = await prisma.callLeg.findUniqueOrThrow({
+    where: { id: musa.legId },
+    include: { offer: true, utterances: { orderBy: { at: 'asc' } } },
+  });
+  expect(leg).toMatchObject({
+    status: 'COMPLETED',
+    twilioCallSid: `CA-out-${musa.legId}`,
+    offer: { askingPriceNgn: 240_000, vacant: true },
+  });
+  expect(leg.utterances.map((line) => line.speaker)).toEqual(['AGENT', 'LANDLORD', 'AGENT']);
+  expect(leg.medianLatencyMs).not.toBeNull();
+  const missed = await prisma.callLeg.findUniqueOrThrow({ where: { id: adamu.legId } });
+  expect(missed.status).toBe('NO_ANSWER');
+});
+
+/** Rings a real landlord, without the queue, so the hour of the day does not matter. */
+async function ringRealLandlord() {
+  await prisma.searchRequest.create({
+    data: {
+      student: { create: { phone: '+12025550123' } },
+      area: 'Bosso',
+      roomType: 'self-con',
+      budgetMaxNgn: 250_000,
+      moveInBy: new Date('2099-03-31'),
+      dialedAt: new Date(),
+      status: 'NEGOTIATING',
+      callLegs: {
+        create: {
+          kind: 'LANDLORD',
+          status: 'RINGING',
+          landlord: {
+            create: {
+              name: 'Real',
+              phone: '+15005550009',
+              aiCallConsentAt: new Date(),
+              listings: {
+                create: [
+                  { area: 'Tunga', roomType: 'single room' },
+                  { area: 'Bosso', roomType: 'self-con' },
+                ],
+              },
+            },
+          },
+        },
+      },
+    },
+  });
+  const leg = await prisma.callLeg.findFirstOrThrow({
+    include: { searchRequest: true, landlord: { include: { listings: true } } },
+  });
+  await app.get(Dialer).dial(leg);
+  const ring = landlordsRung[0];
+  return {
+    ring,
+    pickUp: () => connect(ring.twiml, `CA-out-${ring.legId}`),
+    leg: () =>
+      prisma.callLeg.findFirstOrThrow({
+        where: { id: leg.id },
+        include: {
+          landlord: true,
+          offer: { include: { listing: true } },
+          utterances: { orderBy: { at: 'asc' } },
+        },
+      }),
+  };
+}
+
+it('tells a real landlord it is an AI, asks about the matching room, and keeps what they heard', async () => {
+  const { ring, pickUp, leg } = await ringRealLandlord();
+  expect(ring).toMatchObject({ to: '+15005550009', detectVoicemail: true });
+  expect(ring.twiml).toContain('AI assistant calling for a student about your room in Bosso');
+  expect(ring.twiml).toContain('welcomeGreetingInterruptible="none"');
+
+  const landlord = await pickUp();
+  await landlord.say('It is free, 240 thousand.');
+  landlord.send({ type: 'interrupt', utteranceUntilInterrupt: 'Good' });
+  await until(async () => (await leg()).utterances.at(-1)!.interrupted);
+  landlord.socket.close();
+  await until(async () => (await leg()).status === 'COMPLETED');
+  expect(await leg()).toMatchObject({
+    offer: { askingPriceNgn: 240_000, listing: { area: 'Bosso' } },
+    landlord: { optedOutAt: null },
+  });
+  expect((await leg()).utterances.at(-1)!.text).toBe('Good');
+  await until(() => rung.length === 1);
+});
+
+it('never rings a landlord again who asks for that', async () => {
+  const { pickUp, leg } = await ringRealLandlord();
+  const landlord = await pickUp();
+  expect(await landlord.say('Stop calling me.')).toContain('will not call you again');
+  await until(() => landlord.inbox.some((message) => message.type === 'end'));
+  landlord.socket.close();
+  await until(async () => (await leg()).status === 'COMPLETED');
+  expect((await leg()).landlord!.optedOutAt).not.toBeNull();
+});
+
+it('hangs up on voicemail, and keeps nothing it said', async () => {
+  const { ring, pickUp, leg } = await ringRealLandlord();
+  const machine = await pickUp();
+  const path = `/twilio/answered-by?leg=${ring.legId}`;
+  const callSid = `CA-out-${ring.legId}`;
+  expect((await post(path, { CallSid: callSid, AnsweredBy: 'human' }, 'wrong')).status).toBe(403);
+  await post(path, { CallSid: callSid, AnsweredBy: 'human' });
+  await machine.say('It is free, 240 thousand.');
+  expect((await leg()).status).toBe('IN_PROGRESS');
+
+  await post(path, { CallSid: callSid, AnsweredBy: 'machine_start' });
+  expect(hungUp).toEqual([callSid]);
+  machine.socket.close();
+  await until(() => rung.length === 1);
+  expect((await leg()).status).toBe('VOICEMAIL');
+  expect(rung[0].twiml).not.toContain('Option 1');
+});
+
+it('marks a landlord call failed if it was answered but never reached us', async () => {
+  const { ring, leg } = await ringRealLandlord();
+  await post(`/twilio/status?leg=${ring.legId}`, { CallSid: 'CA', CallStatus: 'completed' });
+  expect((await leg()).status).toBe('FAILED');
+  await until(() => rung.length === 1);
 });
 
 // Last, because it stops the app.
