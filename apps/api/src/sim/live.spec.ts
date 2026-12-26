@@ -30,6 +30,6 @@ describe('liveCall', () => {
     expect(result.turns.map((t) => t.speaker)).toEqual(['caller', 'landlord', 'caller', 'landlord']);
     expect(result.endedBy).toBe('landlord');
     expect(result.offer.askingPriceNgn).toBe(280_000);
-    expect(llm.callerPrompts[0]).toContain('The landlord has said so far:');
+    expect(llm.callerPrompts[0]).toContain('So far on this call:');
   });
 });

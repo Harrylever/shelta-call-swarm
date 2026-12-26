@@ -53,7 +53,7 @@ describe('applyFacts', () => {
   it('keeps what is known when a turn says nothing new', () => {
     const known = {
       ...emptyOffer(),
-      vacant: true,
+      vacant: false,
       moveInDate: '2027-02-01',
       conditions: ['full year paid upfront'],
     };
@@ -72,7 +72,44 @@ describe('applyFacts', () => {
   });
 });
 
+describe('applyFacts on when the room is free', () => {
+  const turn = { caller: '', landlord: '' };
+
+  it('takes a room with a later move-in date as not free now', () => {
+    const offer = applyFacts(emptyOffer(), facts({ moveInDate: '2027-03-01' }), turn);
+    expect(offer.vacant).toBe(false);
+  });
+
+  it('keeps it so when a later “yes” is misread as free now', () => {
+    const known = { ...emptyOffer(), vacant: false, moveInDate: '2027-03-01' };
+    expect(applyFacts(known, facts({ vacant: true }), turn).vacant).toBe(false);
+  });
+});
+
+describe('applyFacts on inspection times', () => {
+  it.each(['any day', 'Saturday morning', 'weekdays after 4pm', 'tomorrow by 10'])('keeps “%s”', (slot) => {
+    const offer = applyFacts(emptyOffer(), facts({ inspectionSlots: [slot] }), { caller: '', landlord: '' });
+    expect(offer.inspectionSlots).toEqual([slot]);
+  });
+
+  it('drops an invitation that names no time', () => {
+    const offer = applyFacts(emptyOffer(), facts({ inspectionSlots: ['He can come and see it'] }), {
+      caller: '',
+      landlord: '',
+    });
+    expect(offer.inspectionSlots).toEqual([]);
+  });
+});
+
 describe('factsSchema', () => {
+  it('takes a price of 0 as not said, as some models write it', () => {
+    const offer = applyFacts(emptyOffer(), facts({ vacant: true, askingPriceNgn: 0 }), {
+      caller: '',
+      landlord: 'It is free.',
+    });
+    expect(offer).toMatchObject({ vacant: true, askingPriceNgn: null });
+  });
+
   it('refuses a move-in date that is not a calendar date', () => {
     expect(factsSchema.safeParse({ moveInDate: 'March' }).success).toBe(false);
     expect(factsSchema.safeParse({ moveInDate: '2027-03-01' }).success).toBe(true);

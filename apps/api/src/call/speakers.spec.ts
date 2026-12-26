@@ -42,22 +42,38 @@ describe('llmSpeaker', () => {
 
   it('gives the prompt the offer so far, so facts outlast the 8 turns', async () => {
     const llm = new RecordingLlm();
-    const speaker = llmSpeaker(llm, { self: 'caller', system: (o) => `asking ${o.askingPriceNgn}` });
+    const speaker = llmSpeaker(llm, {
+      self: 'caller',
+      system: (o, t) => `asking ${o.askingPriceNgn} after ${t.length}`,
+    });
     await drain(speaker(turns, { ...emptyOffer(), askingPriceNgn: 280_000 }));
-    expect(llm.requests[0].messages[0].content).toBe('asking 280000');
+    expect(llm.requests[0].messages[0].content).toBe('asking 280000 after 11');
   });
 });
 
 describe('llmExtractor', () => {
   it('returns checked facts', async () => {
     const extract = llmExtractor(new RecordingLlm({ vacant: true }), '2027-01-11');
-    await expect(extract({ caller: 'Is it free?', landlord: 'Yes' })).resolves.toMatchObject({
+    await expect(extract({ caller: 'Is it free?', landlord: 'Yes' }, emptyOffer())).resolves.toMatchObject({
       vacant: true,
     });
   });
 
+  it.each(['2027-01-11', '2026-12-01'])('ignores a move-in date of %s, which is just “now”', async (date) => {
+    const extract = llmExtractor(new RecordingLlm({ vacant: true, moveInDate: date }), '2027-01-11');
+    const facts = await extract({ caller: '', landlord: 'It is free' }, emptyOffer());
+    expect(facts.moveInDate).toBeNull();
+  });
+
   it('refuses facts of the wrong type', async () => {
     const extract = llmExtractor(new RecordingLlm({ askingPriceNgn: '280k' }), '2027-01-11');
-    await expect(extract({ caller: '', landlord: '280k' })).rejects.toThrow();
+    await expect(extract({ caller: '', landlord: '280k' }, emptyOffer())).rejects.toThrow();
+  });
+
+  it('shows the model the conditions already known, so it does not repeat them', async () => {
+    const llm = new RecordingLlm({});
+    const known = { ...emptyOffer(), conditions: ['full year paid upfront'] };
+    await llmExtractor(llm, '2027-01-11')({ caller: '', landlord: 'Pay it all at once.' }, known);
+    expect(llm.requests[0].messages[1].content).toContain('full year paid upfront');
   });
 });

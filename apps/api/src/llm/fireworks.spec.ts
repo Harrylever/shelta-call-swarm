@@ -59,4 +59,14 @@ describe('FireworksClient', () => {
       response_format: { type: 'json_object' },
     });
   });
+
+  it('turns thinking off, which would delay the first spoken word', async () => {
+    let sent = '';
+    const client = await serve((req, res) => {
+      req.on('data', (d) => (sent += d));
+      req.on('end', () => res.end(`${chunk('ok')}data: [DONE]\n\n`));
+    });
+    for await (const piece of client.stream({ messages })) void piece;
+    expect(JSON.parse(sent)).toMatchObject({ reasoning_effort: 'none' });
+  });
 });

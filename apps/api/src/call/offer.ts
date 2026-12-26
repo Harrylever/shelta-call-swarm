@@ -16,8 +16,8 @@ export interface Offer {
 /** What one landlord turn added, as the model reads it. */
 export const factsSchema = z.object({
   vacant: z.boolean().nullish(),
-  askingPriceNgn: z.number().int().positive().nullish(),
-  finalPriceNgn: z.number().int().positive().nullish(),
+  askingPriceNgn: z.number().int().nonnegative().nullish(),
+  finalPriceNgn: z.number().int().nonnegative().nullish(),
   moveInDate: z.iso.date().nullish(),
   conditions: z.array(z.string()).nullish(),
   inspectionSlots: z.array(z.string()).nullish(),
@@ -47,9 +47,13 @@ function agrees(text: string): boolean {
   return YES.test(said) && !NO.test(said.replaceAll(/no (problem|wahala)/g, ''));
 }
 
+/** An inspection time has to name a day, a part of one, or an hour. */
+const NAMES_A_TIME = /day|morning|afternoon|evening|tomorrow|weekend|\d|\bnoon\b/i;
+
 /**
  * Adds one turn's facts to the offer. The model reads the turn, but a price
- * only counts if the landlord said it or plainly agreed to the caller's.
+ * only counts if the landlord said it or plainly agreed to the caller's, and
+ * a room with a later move-in date is never free now.
  */
 export function applyFacts(offer: Offer, facts: Facts, exchange: Exchange): Offer {
   const said = new Set(extractNairaAmounts(exchange.landlord));
@@ -59,13 +63,18 @@ export function applyFacts(offer: Offer, facts: Facts, exchange: Exchange): Offe
   const heard = (price: number | null | undefined) =>
     price != null && said.has(price) ? price : null;
 
+  const moveInDate = facts.moveInDate ?? offer.moveInDate;
+
   return {
-    vacant: facts.vacant ?? offer.vacant,
+    vacant: moveInDate === null ? (facts.vacant ?? offer.vacant) : false,
     askingPriceNgn: offer.askingPriceNgn ?? heard(facts.askingPriceNgn),
     finalPriceNgn: heard(facts.finalPriceNgn) ?? offer.finalPriceNgn,
-    moveInDate: facts.moveInDate ?? offer.moveInDate,
+    moveInDate,
     conditions: addNew(offer.conditions, facts.conditions),
-    inspectionSlots: addNew(offer.inspectionSlots, facts.inspectionSlots),
+    inspectionSlots: addNew(
+      offer.inspectionSlots,
+      facts.inspectionSlots?.filter((slot) => NAMES_A_TIME.test(slot)),
+    ),
   };
 }
 

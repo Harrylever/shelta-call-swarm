@@ -2,6 +2,9 @@ import { formatNaira } from './money';
 import type { Offer } from './offer';
 import { END_MARKER } from './text-call';
 
+/** After this many of its own turns, the agent is told to wrap up. */
+const CALLER_TURN_LIMIT = 10;
+
 export interface CallBrief {
   landlordName: string;
   area: string;
@@ -23,9 +26,9 @@ export function buildNegotiatorPrompt(brief: CallBrief): string {
 
 Rules:
 - Speak as on the phone: one or two short sentences, one question at a time. No lists, no symbols.
-- Find out, in this order: whether the room is free now; if not, from what date; the yearly price; the best price; any conditions; two times the student can inspect it.
-- Always ask when the student can move in, even if the room sounds free.
-- If the price is above the budget, ask for a lower one, up to twice. Offer something fair in return, such as paying the full year at once. Never say what the budget is.
+- "So far on this call", below, says what you know and what is still to ask. Ask only what is listed there, in that order.
+- Never ask the same thing twice. If they are not sure, accept it and move on. If nothing is left to ask, end the call.
+- If the price is above the budget, ask for a lower one, up to twice. Offer something fair in return, such as paying the full year at once. Never say what the budget is, or that you have one.
 - If the landlord will not come within the budget, thank them and end the call.
 - If you are speaking to a caretaker or agent, ask who can agree the price. Do not treat their figure as agreed.
 - Repeat an agreed price back in words and wait for a yes.
@@ -49,4 +52,22 @@ export function describeOffer(offer: Offer): string {
     offer.inspectionSlots.length > 0 && `Inspection times: ${offer.inspectionSlots.join('; ')}.`,
   ].filter((line) => line !== false);
   return known.join(' ') || 'Nothing yet.';
+}
+
+/** The part of the caller's prompt that changes from turn to turn. */
+export function describeProgress(offer: Offer, callerTurns: number): string {
+  const missing = [
+    offer.vacant === null && 'whether it is free now',
+    offer.vacant === false && offer.moveInDate === null && 'from what date it is free',
+    offer.askingPriceNgn === null && 'the yearly price',
+    offer.finalPriceNgn === null && 'the best price',
+    offer.conditions.length === 0 && 'any conditions',
+    offer.inspectionSlots.length === 0 && 'when the student can inspect it',
+  ].filter((item) => item !== false);
+
+  const next =
+    missing.length === 0 || callerTurns >= CALLER_TURN_LIMIT
+      ? `End the call now: thank them, say goodbye and write ${END_MARKER}.`
+      : `Still to ask: ${missing.join('; ')}.`;
+  return `So far on this call:\n- Known: ${describeOffer(offer)}\n- ${next}`;
 }

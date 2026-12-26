@@ -1,7 +1,7 @@
 import {
   buildNegotiatorPrompt,
   buildOpening,
-  describeOffer,
+  describeProgress,
   type CallBrief,
 } from '../call/negotiator';
 import { llmExtractor, llmSpeaker } from '../call/speakers';
@@ -32,7 +32,11 @@ export function liveCall(
     opening: buildOpening(brief),
     caller: llmSpeaker(llm, {
       self: 'caller',
-      system: (offer) => `${callerPrompt}\n- The landlord has said so far: ${describeOffer(offer)}`,
+      system: (offer, turns) =>
+        `${callerPrompt}\n\n${describeProgress(
+          offer,
+          turns.filter((turn) => turn.speaker === 'caller').length,
+        )}`,
       temperature: 0.3,
     }),
     landlord: llmSpeaker(llm, {

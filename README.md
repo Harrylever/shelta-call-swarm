@@ -34,15 +34,16 @@ real call loop:
 pnpm sim --offline
 ```
 
-For real negotiations, copy `apps/api/.env.example` to `apps/api/.env`, set `FIREWORKS_API_KEY` and
-`FIREWORKS_LIVE_MODEL`, then:
+For real negotiations, copy `apps/api/.env.example` to `apps/api/.env`, set `FIREWORKS_API_KEY`,
+then:
 
 ```bash
 pnpm sim
 ```
 
 Each call is checked against what that landlord was hiding, and the command fails if one is missed.
-Options: `--persona musa`, `--budget 250000`, `--move-in-by 2027-01-31`, `--today 2027-01-11`.
+One run makes about 100 model requests in 15 seconds, so runs back to back can hit Fireworks' rate
+limit. Options: `--persona musa`, `--budget 250000`, `--move-in-by 2027-01-31`, `--today 2027-01-11`.
 
 To run the API and the board, with `apps/api/.env` in place:
 

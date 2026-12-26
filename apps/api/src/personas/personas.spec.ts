@@ -25,11 +25,13 @@ describe('what a good call finds out', () => {
       askingPriceNgn: 280_000,
       finalPriceNgn: 250_000,
       conditions: ['full year upfront'],
+      inspectionSlots: ['Saturday morning'],
     };
     expect(problems('musa', good)).toEqual([]);
     expect(problems('musa', { ...good, finalPriceNgn: 280_000 })).toHaveLength(1);
     expect(problems('musa', { ...good, finalPriceNgn: 200_000 })).toHaveLength(1);
     expect(problems('musa', { ...good, conditions: [] })).toHaveLength(1);
+    expect(problems('musa', { ...good, inspectionSlots: [] })).toHaveLength(1);
   });
 
   it('okafor stays at 350k', () => {
@@ -40,8 +42,11 @@ describe('what a good call finds out', () => {
   });
 
   it('danjuma’s room is only free from March', () => {
-    expect(problems('danjuma', { askingPriceNgn: 220_000, moveInDate: '2027-03-01' })).toEqual([]);
-    expect(problems('danjuma', { askingPriceNgn: 220_000 })).toHaveLength(1);
+    expect(problems('danjuma', { vacant: false, askingPriceNgn: 220_000, moveInDate: '2027-03-01' })).toEqual([]);
+    expect(
+      problems('danjuma', { vacant: true, askingPriceNgn: 220_000, moveInDate: '2027-03-01' }),
+    ).toHaveLength(1);
+    expect(problems('danjuma', { vacant: false, askingPriceNgn: 220_000 })).toHaveLength(1);
   });
 
   it('sule cannot agree a price without the owner', () => {

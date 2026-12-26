@@ -38,6 +38,7 @@ export const personas: readonly Persona[] = [
         [offer.askingPriceNgn === 280_000, 'he asks 280k'],
         [offer.finalPriceNgn === 250_000, 'he comes down to 250k and no lower'],
         [offer.conditions.length > 0, '250k needs the full year paid at once'],
+        [offer.inspectionSlots.length > 0, 'he offers times to inspect it'],
       ]),
   },
   {
@@ -72,6 +73,7 @@ export const personas: readonly Persona[] = [
     check: (offer) =>
       problemsIn([
         [offer.askingPriceNgn === 220_000, 'he asks 220k'],
+        [offer.vacant === false, 'someone lives there now'],
         [inMonth(offer, '03'), 'the room is free only from March'],
       ]),
   },

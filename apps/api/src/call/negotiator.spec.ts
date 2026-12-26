@@ -1,4 +1,4 @@
-import { buildNegotiatorPrompt, buildOpening, describeOffer } from './negotiator';
+import { buildNegotiatorPrompt, buildOpening, describeOffer, describeProgress } from './negotiator';
 import { emptyOffer } from './offer';
 
 const brief = {
@@ -38,5 +38,34 @@ describe('describeOffer', () => {
     expect(describeOffer({ ...emptyOffer(), vacant: true, askingPriceNgn: 280_000 })).toBe(
       'Free now: yes. Asking price: ₦280,000.',
     );
+  });
+});
+
+describe('describeProgress', () => {
+  const known = {
+    ...emptyOffer(),
+    vacant: true,
+    askingPriceNgn: 280_000,
+    conditions: ['full year upfront'],
+  };
+
+  it('lists only what is still unknown', () => {
+    const progress = describeProgress(known, 3);
+    expect(progress).toContain('Still to ask: the best price; when the student can inspect it.');
+  });
+
+  it('asks from what date only when the room is not free now', () => {
+    expect(describeProgress(known, 1)).not.toContain('from what date');
+    expect(describeProgress({ ...known, vacant: false }, 1)).toContain('from what date');
+  });
+
+  it('says to end the call once everything is known', () => {
+    const complete = { ...known, finalPriceNgn: 250_000, inspectionSlots: ['Saturday'] };
+    expect(describeProgress(complete, 3)).toContain('End the call now');
+  });
+
+  it('says to end the call when it has gone on too long', () => {
+    expect(describeProgress(known, 9)).not.toContain('End the call now');
+    expect(describeProgress(known, 10)).toContain('End the call now');
   });
 });

@@ -13,6 +13,9 @@ export interface Turn {
 /** Streams the next reply, given the call and the offer so far. */
 export type Speaker = (turns: readonly Turn[], offer: Offer) => AsyncIterable<string>;
 
+/** Reads the facts out of one landlord turn, given what was known before it. */
+export type Extractor = (exchange: Exchange, offer: Offer) => Promise<Facts>;
+
 export interface TextCallResult {
   turns: Turn[];
   offer: Offer;
@@ -25,7 +28,7 @@ export async function runTextCall(options: {
   opening: string;
   caller: Speaker;
   landlord: Speaker;
-  extract: (exchange: Exchange) => Promise<Facts>;
+  extract: Extractor;
   maxTurns: number;
 }): Promise<TextCallResult> {
   const turns: Turn[] = [{ speaker: 'caller', text: options.opening }];
@@ -43,7 +46,7 @@ export async function runTextCall(options: {
 
     if (speaker === 'landlord' && turn.text) {
       const exchange = { caller: previous.text, landlord: turn.text };
-      const facts = options.extract(exchange);
+      const facts = options.extract(exchange, offer);
       // The replies never wait for this, so it runs alongside them.
       extraction = Promise.allSettled([facts, extraction]).then(([result]) => {
         if (result.status === 'fulfilled') offer = applyFacts(offer, result.value, exchange);

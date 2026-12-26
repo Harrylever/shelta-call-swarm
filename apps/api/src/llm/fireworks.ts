@@ -57,6 +57,8 @@ export class FireworksClient implements LlmClient {
         temperature: request.temperature,
         seed: request.seed,
         max_tokens: 1_024,
+        // Thinking first would add a second or more to every live turn.
+        reasoning_effort: 'none',
         ...extra,
       }),
       signal: request.signal ? AbortSignal.any([request.signal, timeout]) : timeout,
