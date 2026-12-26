@@ -1,0 +1,78 @@
+import { z } from 'zod';
+import { extractNairaAmounts } from './money';
+
+/** What a landlord has said about a room so far. Null means not said. */
+export interface Offer {
+  /** Free to move into now. */
+  vacant: boolean | null;
+  askingPriceNgn: number | null;
+  finalPriceNgn: number | null;
+  /** YYYY-MM-DD */
+  moveInDate: string | null;
+  conditions: string[];
+  inspectionSlots: string[];
+}
+
+/** What one landlord turn added, as the model reads it. */
+export const factsSchema = z.object({
+  vacant: z.boolean().nullish(),
+  askingPriceNgn: z.number().int().positive().nullish(),
+  finalPriceNgn: z.number().int().positive().nullish(),
+  moveInDate: z.iso.date().nullish(),
+  conditions: z.array(z.string()).nullish(),
+  inspectionSlots: z.array(z.string()).nullish(),
+});
+export type Facts = z.infer<typeof factsSchema>;
+
+/** A landlord turn and the caller turn it answers. */
+export interface Exchange {
+  caller: string;
+  landlord: string;
+}
+
+export const emptyOffer = (): Offer => ({
+  vacant: null,
+  askingPriceNgn: null,
+  finalPriceNgn: null,
+  moveInDate: null,
+  conditions: [],
+  inspectionSlots: [],
+});
+
+const YES = /\b(yes|yeah|yep|ok|okay|agreed?|correct|deal|fine|sure|alright|no problem|no wahala)\b/;
+const NO = /\b(no|not|never|cannot|can[’']?t|won[’']?t|don[’']?t)\b/;
+
+function agrees(text: string): boolean {
+  const said = text.toLowerCase();
+  return YES.test(said) && !NO.test(said.replaceAll(/no (problem|wahala)/g, ''));
+}
+
+/**
+ * Adds one turn's facts to the offer. The model reads the turn, but a price
+ * only counts if the landlord said it or plainly agreed to the caller's.
+ */
+export function applyFacts(offer: Offer, facts: Facts, exchange: Exchange): Offer {
+  const said = new Set(extractNairaAmounts(exchange.landlord));
+  if (agrees(exchange.landlord)) {
+    for (const amount of extractNairaAmounts(exchange.caller)) said.add(amount);
+  }
+  const heard = (price: number | null | undefined) =>
+    price != null && said.has(price) ? price : null;
+
+  return {
+    vacant: facts.vacant ?? offer.vacant,
+    askingPriceNgn: offer.askingPriceNgn ?? heard(facts.askingPriceNgn),
+    finalPriceNgn: heard(facts.finalPriceNgn) ?? offer.finalPriceNgn,
+    moveInDate: facts.moveInDate ?? offer.moveInDate,
+    conditions: addNew(offer.conditions, facts.conditions),
+    inspectionSlots: addNew(offer.inspectionSlots, facts.inspectionSlots),
+  };
+}
+
+function addNew(known: string[], added: string[] | null | undefined): string[] {
+  const result = [...known];
+  for (const item of added ?? []) {
+    if (!result.some((k) => k.toLowerCase() === item.toLowerCase())) result.push(item);
+  }
+  return result;
+}

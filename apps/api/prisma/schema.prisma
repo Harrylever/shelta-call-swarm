@@ -1,0 +1,177 @@
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "cjs"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum SearchStatus {
+  INTAKE
+  DIALING
+  NEGOTIATING
+  RANKING
+  CALLING_BACK
+  DONE
+  FAILED
+}
+
+enum CallLegKind {
+  STUDENT_INTAKE
+  LANDLORD
+  STUDENT_CALLBACK
+}
+
+enum CallLegStatus {
+  QUEUED
+  RINGING
+  IN_PROGRESS
+  VOICEMAIL
+  NO_ANSWER
+  COMPLETED
+  FAILED
+}
+
+enum Speaker {
+  AGENT
+  STUDENT
+  LANDLORD
+}
+
+enum InspectionStatus {
+  REQUESTED
+  CONFIRMED
+  CANCELLED
+}
+
+model Student {
+  id        String          @id @default(cuid())
+  /// E.164
+  phone     String          @unique
+  name      String?
+  /// When the student agreed to Shelta's AI calling landlords for them.
+  consentAt DateTime?
+  createdAt DateTime        @default(now())
+  searches  SearchRequest[]
+}
+
+/// Created when the intake call starts, so what the student wants is null
+/// until the intake agent has heard it.
+model SearchRequest {
+  id           String       @id @default(cuid())
+  studentId    String
+  student      Student      @relation(fields: [studentId], references: [id])
+  area         String?
+  roomType     String?
+  budgetMaxNgn Int?
+  moveInBy     DateTime?    @db.Date
+  status       SearchStatus @default(INTAKE)
+  createdAt    DateTime     @default(now())
+  callLegs     CallLeg[]
+  inspections  Inspection[]
+
+  // Serves the per-caller daily limit.
+  @@index([studentId, createdAt])
+}
+
+/// Real landlords are entered by hand, only after a written yes.
+model Landlord {
+  id              String    @id @default(cuid())
+  name            String
+  /// E.164. A simulated landlord's own Twilio number.
+  phone           String    @unique
+  isSimulated     Boolean   @default(false)
+  /// Which simulated persona answers. Null for real landlords.
+  personaKey      String?   @unique
+  /// No call is placed to a real landlord while this is null.
+  aiCallConsentAt DateTime?
+  /// Once set, the landlord is never dialled again.
+  optedOutAt      DateTime?
+  createdAt       DateTime  @default(now())
+  listings        Listing[]
+  callLegs        CallLeg[]
+}
+
+model Listing {
+  id              String   @id @default(cuid())
+  landlordId      String
+  landlord        Landlord @relation(fields: [landlordId], references: [id])
+  area            String
+  roomType        String
+  askingPriceNgn  Int?
+  /// Set only if the room is also on Shelta.
+  sheltaListingId String?
+  offers          Offer[]
+
+  @@index([landlordId])
+  @@index([area, roomType])
+}
+
+model CallLeg {
+  id              String        @id @default(cuid())
+  searchRequestId String
+  searchRequest   SearchRequest @relation(fields: [searchRequestId], references: [id])
+  /// Null on the student's own legs.
+  landlordId      String?
+  landlord        Landlord?     @relation(fields: [landlordId], references: [id])
+  kind            CallLegKind
+  twilioCallSid   String?       @unique
+  status          CallLegStatus @default(QUEUED)
+  startedAt       DateTime?
+  endedAt         DateTime?
+  medianLatencyMs Int?
+  utterances      Utterance[]
+  offer           Offer?
+
+  // One search never dials the same landlord twice.
+  @@unique([searchRequestId, landlordId])
+}
+
+model Utterance {
+  id          String   @id @default(cuid())
+  callLegId   String
+  callLeg     CallLeg  @relation(fields: [callLegId], references: [id])
+  speaker     Speaker
+  text        String
+  at          DateTime @default(now())
+  interrupted Boolean  @default(false)
+
+  @@index([callLegId, at])
+}
+
+model Offer {
+  id              String       @id @default(cuid())
+  callLegId       String       @unique
+  callLeg         CallLeg      @relation(fields: [callLegId], references: [id])
+  listingId       String
+  listing         Listing      @relation(fields: [listingId], references: [id])
+  /// Free to move into now. Null until the landlord says.
+  vacant          Boolean?
+  askingPriceNgn  Int?
+  finalPriceNgn   Int?
+  moveInDate      DateTime?    @db.Date
+  conditions      String[]
+  /// The landlord's own words for each slot, e.g. ["Saturday 10am"].
+  inspectionSlots Json         @default("[]")
+  confidence      Float?
+  updatedAt       DateTime     @updatedAt
+  inspections     Inspection[]
+
+  @@index([listingId])
+}
+
+model Inspection {
+  id              String           @id @default(cuid())
+  searchRequestId String
+  searchRequest   SearchRequest    @relation(fields: [searchRequestId], references: [id])
+  offerId         String
+  offer           Offer            @relation(fields: [offerId], references: [id])
+  slotAt          DateTime?
+  status          InspectionStatus @default(REQUESTED)
+  createdAt       DateTime         @default(now())
+
+  @@index([searchRequestId])
+  @@index([offerId])
+}
