@@ -5,7 +5,7 @@ import {
   type CallBrief,
 } from '../call/negotiator';
 import { llmExtractor, llmSpeaker } from '../call/speakers';
-import { runTextCall, type TextCallResult } from '../call/text-call';
+import { runTextCall, type CallListener, type TextCallResult } from '../call/text-call';
 import type { LlmClient } from '../llm/llm';
 import { buildPersonaPrompt, type Persona } from '../personas/personas';
 
@@ -18,6 +18,7 @@ export function liveCall(
   llm: LlmClient,
   persona: Persona,
   student: Pick<CallBrief, 'budgetMaxNgn' | 'moveInBy' | 'today'>,
+  listener: CallListener = {},
 ): Promise<TextCallResult> {
   const brief: CallBrief = {
     ...student,
@@ -47,5 +48,6 @@ export function liveCall(
     }),
     extract: llmExtractor(llm, student.today),
     maxTurns: MAX_TURNS,
+    ...listener,
   });
 }

@@ -29,6 +29,23 @@ describe('runTextCall', () => {
     expect(result.endedBy).toBe('caller');
   });
 
+  it('reports each turn and each change to the offer as it happens', async () => {
+    const heard: string[] = [];
+    const result = await runTextCall({
+      opening: 'Hello',
+      landlord: says('It is free.'),
+      caller: says(`Goodbye. ${END_MARKER}`),
+      extract: () => Promise.resolve(factsSchema.parse({ vacant: true })),
+      maxTurns: 20,
+      onTurn: (turn) => heard.push(turn.text),
+      onOffer: (offer) => heard.push(`vacant: ${offer.vacant}`),
+    });
+    expect(heard.filter((line) => !line.startsWith('vacant'))).toEqual(
+      result.turns.map((turn) => turn.text),
+    );
+    expect(heard).toContain('vacant: true');
+  });
+
   it('lets the landlord hang up', async () => {
     const result = await runTextCall({
       opening: 'Hello',

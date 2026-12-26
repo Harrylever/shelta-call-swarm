@@ -2,6 +2,9 @@ import { BullModule } from '@nestjs/bullmq';
 import { Global, Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import twilio from 'twilio';
+import { BoardFeed } from './board/board-feed';
+import { BoardController } from './board/board.controller';
+import { BoardService } from './board/board.service';
 import { CallbackService } from './callback/callback.service';
 import { SearchProcessor } from './callback/search.processor';
 import { Config, validateEnv } from './config';
@@ -37,9 +40,11 @@ class SettingsModule {}
     }),
     BullModule.registerQueue({ name: DIAL_QUEUE }, { name: SEARCH_QUEUE }),
   ],
-  controllers: [HealthController, TwilioController],
+  controllers: [HealthController, TwilioController, BoardController],
   providers: [
     PrismaService,
+    BoardFeed,
+    BoardService,
     SwarmService,
     DialProcessor,
     CallbackService,

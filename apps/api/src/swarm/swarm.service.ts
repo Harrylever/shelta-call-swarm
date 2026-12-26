@@ -1,6 +1,7 @@
 import { InjectQueue } from '@nestjs/bullmq';
 import { Injectable } from '@nestjs/common';
 import type { Queue } from 'bullmq';
+import { BoardFeed } from '../board/board-feed';
 import type { Prisma } from '../generated/prisma/client';
 import type { CallOutcome, StudentTurn } from '../call/student-conversation';
 import { Config } from '../config';
@@ -24,6 +25,7 @@ const TOO_MANY = 'You have used all your searches for today. Please call again t
 export class SwarmService {
   constructor(
     private readonly prisma: PrismaService,
+    private readonly feed: BoardFeed,
     private readonly config: Config,
     @InjectQueue(DIAL_QUEUE) private readonly dialQueue: Queue<DialJob>,
     @InjectQueue(SEARCH_QUEUE) private readonly searchQueue: Queue<SearchJob>,
@@ -78,6 +80,7 @@ export class SwarmService {
       data: { status: 'IN_PROGRESS', startedAt: new Date() },
     });
     if (!leg || leg.kind === 'LANDLORD') return null;
+    this.feed.changed(leg.searchRequestId);
     return { searchId: leg.searchRequestId, kind: leg.kind };
   }
 
@@ -123,6 +126,7 @@ export class SwarmService {
       return { legs };
     });
     if (result.refusal !== undefined) return result.refusal;
+    this.feed.changed(searchId);
 
     try {
       // First, so that no search can be dialled and then forgotten.
@@ -183,7 +187,7 @@ export class SwarmService {
     turns: readonly StudentTurn[],
     latenciesMs: readonly number[],
   ): Promise<void> {
-    await this.prisma.callLeg.update({
+    const { searchRequestId } = await this.prisma.callLeg.update({
       where: { id: legId },
       data: {
         status: outcome === 'failed' ? 'FAILED' : 'COMPLETED',
@@ -199,6 +203,7 @@ export class SwarmService {
         },
       },
     });
+    this.feed.changed(searchRequestId);
   }
 
   /** Fails a search that is still in intake, since no calls were started for it. */
@@ -207,6 +212,7 @@ export class SwarmService {
       where: { id: searchId, status: 'INTAKE' },
       data: { status: 'FAILED' },
     });
+    this.feed.changed(searchId);
   }
 
   private async limitReached(

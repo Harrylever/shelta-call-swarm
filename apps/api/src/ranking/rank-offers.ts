@@ -23,7 +23,7 @@ export interface RankedOffer {
   /** For the live board. Written by a model, so it is never read to the student. */
   reason: string;
 }
-type RankRequest = Pick<CompleteRequest, 'area' | 'roomType' | 'budgetMaxNgn' | 'moveInBy'>;
+type RankRequest = Omit<CompleteRequest, 'roomType'> & { roomType: string };
 
 const replySchema = z.object({
   ranking: z.array(z.object({ option: z.number(), reason: z.string() })),
@@ -33,10 +33,16 @@ const RULES = `You rank rooms for a student in Minna, Nigeria. Every room here i
 
 Put the room the student should see first at the top. Weigh, in this order: the area and room type they asked for, the yearly rent, then terms that cost money or limit the student. A price marked "asking" may still change, so prefer an agreed one that is close.
 
-Return JSON: {"ranking": [{"option": number, "reason": string}]}, with every option once. A reason is one short sentence using only the facts given.`;
+Return JSON: {"ranking": [{"option": number, "reason": string}]}, with every option once. A reason is one short sentence using only the facts given, with prices written like ₦240k.`;
 
 export const priceOf = (offer: Pick<RankableOffer, 'askingPriceNgn' | 'finalPriceNgn'>) =>
   offer.finalPriceNgn ?? offer.askingPriceNgn;
+
+/** What a landlord never made clear. Null when there is enough to offer the room. */
+export function missingFrom(offer: RankableOffer): string | null {
+  if (priceOf(offer) === null) return 'No price given.';
+  return offer.vacant || offer.moveInDate ? null : 'No date given.';
+}
 
 /** What stops a room from fitting. Null when it fits. */
 export function misfit(offer: RankableOffer, request: RankRequest): string | null {
@@ -62,7 +68,7 @@ export async function rankOffers(
   const elsewhere = (offer: RankableOffer) => Number(!listingMatches(offer, request));
   const notAgreed = (offer: RankableOffer) => Number(offer.finalPriceNgn === null);
   const usable = offers
-    .filter((offer) => priceOf(offer) !== null && (offer.vacant || offer.moveInDate))
+    .filter((offer) => missingFrom(offer) === null)
     .sort(
       (a, b) =>
         elsewhere(a) - elsewhere(b) ||

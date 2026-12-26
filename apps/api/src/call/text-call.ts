@@ -23,15 +23,28 @@ export interface TextCallResult {
   extractionErrors: string[];
 }
 
+/** Follows a call while it is going on. */
+export interface CallListener {
+  onTurn?: (turn: Turn) => void;
+  onOffer?: (offer: Offer) => void;
+}
+
 /** Runs caller against landlord in text, with no phone call. */
-export async function runTextCall(options: {
-  opening: string;
-  caller: Speaker;
-  landlord: Speaker;
-  extract: Extractor;
-  maxTurns: number;
-}): Promise<TextCallResult> {
-  const turns: Turn[] = [{ speaker: 'caller', text: options.opening }];
+export async function runTextCall(
+  options: {
+    opening: string;
+    caller: Speaker;
+    landlord: Speaker;
+    extract: Extractor;
+    maxTurns: number;
+  } & CallListener,
+): Promise<TextCallResult> {
+  const turns: Turn[] = [];
+  const addTurn = (turn: Turn) => {
+    turns.push(turn);
+    options.onTurn?.(turn);
+  };
+  addTurn({ speaker: 'caller', text: options.opening });
   const extractionErrors: string[] = [];
   let offer = emptyOffer();
   // Facts are applied in turn order, however long each extraction takes.
@@ -42,15 +55,19 @@ export async function runTextCall(options: {
     const previous = turns[turns.length - 1];
     const speaker = previous.speaker === 'caller' ? 'landlord' : 'caller';
     const { ended, ...turn } = await listen(speaker, options[speaker](turns, offer));
-    if (turn.text) turns.push(turn);
+    if (turn.text) addTurn(turn);
 
     if (speaker === 'landlord' && turn.text) {
       const exchange = { caller: previous.text, landlord: turn.text };
       const facts = options.extract(exchange, offer);
       // The replies never wait for this, so it runs alongside them.
       extraction = Promise.allSettled([facts, extraction]).then(([result]) => {
-        if (result.status === 'fulfilled') offer = applyFacts(offer, result.value, exchange);
-        else extractionErrors.push(messageOf(result.reason));
+        if (result.status === 'rejected') {
+          extractionErrors.push(messageOf(result.reason));
+          return;
+        }
+        offer = applyFacts(offer, result.value, exchange);
+        options.onOffer?.(offer);
       });
     }
     if (ended) {

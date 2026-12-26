@@ -1,6 +1,7 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import type { Job } from 'bullmq';
+import { BoardFeed } from '../board/board-feed';
 import { PrismaService } from '../prisma/prisma.service';
 import { callRefusal } from './choose-landlords';
 import { Dialer } from './dialer';
@@ -14,6 +15,7 @@ export class DialProcessor extends WorkerHost {
 
   constructor(
     private readonly prisma: PrismaService,
+    private readonly feed: BoardFeed,
     private readonly dialer: Dialer,
     private readonly swarm: SwarmService,
   ) {
@@ -41,6 +43,8 @@ export class DialProcessor extends WorkerHost {
       data: { status: 'NEGOTIATING' },
     });
 
+    this.feed.changed(leg.searchRequestId);
+
     try {
       // Checked again: the landlord may have opted out since the leg was queued.
       const refusal = leg.landlord ? callRefusal(leg.landlord, new Date()) : 'no landlord';
@@ -53,6 +57,7 @@ export class DialProcessor extends WorkerHost {
         data: { status: 'FAILED', endedAt: new Date() },
       });
     }
+    this.feed.changed(leg.searchRequestId);
     await this.swarm.landlordCallEnded(leg.searchRequestId);
   }
 }

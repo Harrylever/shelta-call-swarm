@@ -6,6 +6,7 @@ import type { AddressInfo } from 'node:net';
 import { getExpectedTwilioSignature } from 'twilio/lib/webhooks/webhooks';
 import { WebSocket } from 'ws';
 import { AppModule } from '../src/app.module';
+import type { BoardState } from '../src/board/board-state';
 import { seedSimulatedLandlords } from '../src/dev/seed';
 import { PrismaClient } from '../src/generated/prisma/client';
 import { LLM, RANK_LLM, type ChatRequest, type LlmClient } from '../src/llm/llm';
@@ -18,12 +19,16 @@ const ASK = 'A self-con in Bosso, 250k, by the end of March 2099';
 
 /** Stands in for the model on both sides of every call. */
 class FakeLlm implements LlmClient {
-  /** While set, Mrs Okafor's call never gets anywhere. */
+  /** While set, the agent never answers Mrs Okafor's price. */
   stall?: Promise<void>;
 
   async *stream({ messages }: ChatRequest) {
     const { content } = messages[0];
-    if (content.startsWith('You are Mrs Okafor')) await this.stall;
+    if (content.startsWith('You are Mrs Okafor')) {
+      yield this.stall ? 'It is free, 240 thousand.' : 'Goodbye. <END>';
+      return;
+    }
+    if (messages.at(-1)!.content === 'It is free, 240 thousand.') await this.stall;
     if (content.startsWith('You are Alhaji Musa')) {
       yield 'It is free, 240 thousand. Come on Saturday. <END>';
       return;
@@ -130,6 +135,28 @@ async function connect(twiml: string, callSid: string) {
   };
 }
 
+/** Follows a board the way a browser does. */
+async function watch(id: string) {
+  const stop = new AbortController();
+  const response = await fetch(`http://127.0.0.1:${port}/swarms/${id}/events`, {
+    signal: stop.signal,
+  });
+  expect(response.headers.get('content-type')).toContain('text/event-stream');
+  const states: BoardState[] = [];
+  void (async () => {
+    let buffered = '';
+    for await (const text of response.body!.pipeThrough(new TextDecoderStream())) {
+      const events = (buffered + text).split('\n\n');
+      buffered = events.pop()!;
+      for (const event of events) {
+        const data = /^data: (.*)$/m.exec(event)?.[1];
+        if (data) states.push(JSON.parse(data) as BoardState);
+      }
+    }
+  })().catch(() => undefined);
+  return { states, stop: () => stop.abort() };
+}
+
 async function until(done: () => boolean | Promise<boolean>) {
   for (const deadline = Date.now() + 15_000; Date.now() < deadline; ) {
     if (await done()) return;
@@ -213,6 +240,9 @@ it('rings back with what it has when a landlord’s call drags on', async () => 
     await requestRoom('CA-slow');
     await until(() => rung.length === 1);
     expect(rung[0].twiml).toContain('Alhaji Musa');
+    // She named a price, but until her call is over it is not an offer.
+    expect(await prisma.offer.count({ where: { askingPriceNgn: 240_000 } })).toBe(2);
+    expect(rung[0].twiml).not.toContain('Mrs Okafor');
     const stuck = { landlord: { personaKey: 'okafor' } };
     expect((await prisma.callLeg.findFirstOrThrow({ where: stuck })).status).toBe('IN_PROGRESS');
   } finally {
@@ -242,6 +272,57 @@ it('tries the student once more when they do not pick up', async () => {
   await report(rung[1].legId);
   await until(async () => (await prisma.searchRequest.findFirstOrThrow()).status === 'FAILED');
   expect(rung).toHaveLength(2);
+});
+
+it('streams a swarm to the board as it happens, without phone numbers', async () => {
+  let release!: () => void;
+  llm.stall = new Promise((resolve) => (release = resolve));
+  await requestRoom('CA-watched');
+  const { id } = await prisma.searchRequest.findFirstOrThrow();
+  const board = await watch(id);
+  const okafor = () => board.states.at(-1)?.calls.find((c) => c.landlord === 'Mrs Okafor');
+  // Her words and her price arrive while she is still on the line.
+  await until(() => okafor()?.offer?.askingPriceNgn === 240_000);
+  expect(okafor()).toMatchObject({ status: 'IN_PROGRESS', problem: null });
+  expect(okafor()!.lines.at(-1)).toMatchObject({ speaker: 'landlord' });
+  release();
+  llm.stall = undefined;
+  await until(() => board.states.at(-1)?.status === 'CALLING_BACK');
+  board.stop();
+
+  expect(board.states[0]).toMatchObject({
+    ask: { area: 'Bosso', roomType: 'self-con', budgetMaxNgn: 250_000, moveInBy: '2099-03-31' },
+  });
+  expect(board.states.at(-1)!.calls.find((c) => c.landlord === 'Alhaji Musa')).toMatchObject({
+    status: 'COMPLETED',
+    offer: { askingPriceNgn: 240_000 },
+    problem: null,
+    rank: expect.any(Number) as number,
+  });
+  expect(JSON.stringify(board.states)).not.toContain('202555');
+
+  const recent = (await (await fetch(`http://127.0.0.1:${port}/swarms`)).json()) as object[];
+  expect(recent).toMatchObject([
+    { id, ask: { area: 'Bosso' }, calls: 6, prices: [{ ngn: 240_000, fits: true }, {}] },
+  ]);
+});
+
+it('keeps swarms that called real landlords off the public list', async () => {
+  const student = await prisma.student.create({ data: { phone: '+12025550123' } });
+  const landlord = await prisma.landlord.create({ data: { name: 'Real', phone: '+12025550177' } });
+  await prisma.searchRequest.create({
+    data: {
+      studentId: student.id,
+      dialedAt: new Date(),
+      callLegs: { create: { kind: 'LANDLORD', landlordId: landlord.id } },
+    },
+  });
+  expect(await (await fetch(`http://127.0.0.1:${port}/swarms`)).json()).toEqual([]);
+});
+
+it('has no board for a search that does not exist', async () => {
+  expect((await fetch(`http://127.0.0.1:${port}/swarms/nope`)).status).toBe(404);
+  expect((await fetch(`http://127.0.0.1:${port}/swarms/nope/events`)).status).toBe(404);
 });
 
 it('marks the search failed when the student hangs up early', async () => {
@@ -307,6 +388,8 @@ it('saves calls that end as it shuts down', async () => {
   await cutOff.say('Hello');
   await hangingUp.say('Hello');
   hangingUp.socket.close();
+  // A board left open must not hold the shutdown up.
+  await watch((await prisma.searchRequest.findFirstOrThrow()).id);
   await app.close();
 
   const db = new PrismaClient({

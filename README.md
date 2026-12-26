@@ -22,12 +22,13 @@ Working now:
   when the last landlord call ends, or after four minutes
 - The callback: the student hears up to three rooms, picks one and a time, and the inspection request
   is saved after their yes. A missed callback is tried once more
+- The live board: every call on one page as it happens, with each landlord's price against the
+  student's budget. It shows no phone numbers and none of the student's own call
 - Limits on the public line: 3 searches a day per caller and 20 in all, and only numbers it can ring
   back (US, Canada, Nigeria)
 
 Tested with a stand-in for Twilio, not yet with a real phone call. Not built yet: landlord calls
-over the phone, telling the landlord about an inspection request, and the live board, which is only a
-placeholder page.
+over the phone, and telling the landlord about an inspection request.
 
 ## Run it
 
@@ -71,7 +72,7 @@ in place of speech:
 pnpm phone
 ```
 
-The board runs on its own:
+Watch the calls on the board, at http://localhost:3000:
 
 ```bash
 pnpm dev:board

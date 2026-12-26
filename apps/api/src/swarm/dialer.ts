@@ -1,5 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import type { TextCallResult } from '../call/text-call';
+import { BoardFeed } from '../board/board-feed';
 import type { Prisma } from '../generated/prisma/client';
 import { LLM, type LlmClient } from '../llm/llm';
 import { median } from '../median';
@@ -24,6 +24,7 @@ export class TextDialer extends Dialer {
 
   constructor(
     private readonly prisma: PrismaService,
+    private readonly feed: BoardFeed,
     @Inject(LLM) private readonly llm: LlmClient,
   ) {
     super();
@@ -43,40 +44,63 @@ export class TextDialer extends Dialer {
     if (budgetMaxNgn === null || moveInBy === null) throw new Error('The search is incomplete');
 
     await this.prisma.callLeg.update({ where: { id }, data: { status: 'IN_PROGRESS' } });
-    const startedAt = Date.now();
-    const result = await liveCall(this.llm, findPersona(landlord.personaKey), {
-      budgetMaxNgn,
-      moveInBy: moveInBy.toISOString().slice(0, 10),
-      today: lagosDate(new Date()),
-    });
-    for (const error of result.extractionErrors) this.logger.warn(`Leg ${id}: ${error}`);
-    await this.save(id, landlord.listings[0].id, result, startedAt);
-  }
+    this.feed.changed(searchRequest.id);
 
-  private async save(id: string, listingId: string, result: TextCallResult, startedAt: number) {
-    const { moveInDate, ...offer } = result.offer;
-    await this.prisma.callLeg.update({
-      where: { id },
-      data: {
-        status: 'COMPLETED',
-        endedAt: new Date(),
-        medianLatencyMs: median(
-          result.turns.flatMap((turn) =>
-            turn.speaker === 'caller' ? (turn.firstTokenMs ?? []) : [],
-          ),
-        ),
-        utterances: {
-          create: result.turns.map((turn, i) => ({
-            speaker: turn.speaker === 'caller' ? ('AGENT' as const) : ('LANDLORD' as const),
-            text: turn.text,
-            // Text turns have no real times. These only keep them in order.
-            at: new Date(startedAt + i),
-          })),
+    // Saved in order while the call goes on, without holding it up.
+    let saving = Promise.resolve();
+    const save = (write: () => Promise<unknown>) => {
+      saving = saving.then(async () => {
+        await write();
+        this.feed.changed(searchRequest.id);
+      });
+      saving.catch(() => undefined);
+    };
+    const latencies: number[] = [];
+    const listingId = landlord.listings[0].id;
+
+    const result = await liveCall(
+      this.llm,
+      findPersona(landlord.personaKey),
+      {
+        budgetMaxNgn,
+        moveInBy: moveInBy.toISOString().slice(0, 10),
+        today: lagosDate(new Date()),
+      },
+      {
+        onTurn: (turn) => {
+          const at = new Date();
+          const byAgent = turn.speaker === 'caller';
+          if (byAgent && turn.firstTokenMs !== undefined) latencies.push(turn.firstTokenMs);
+          const medianLatencyMs = median(latencies);
+          save(() =>
+            this.prisma.callLeg.update({
+              where: { id },
+              data: {
+                medianLatencyMs,
+                utterances: {
+                  create: { speaker: byAgent ? 'AGENT' : 'LANDLORD', text: turn.text, at },
+                },
+              },
+            }),
+          );
         },
-        offer: {
-          create: { ...offer, moveInDate: moveInDate && new Date(moveInDate), listingId },
+        onOffer: ({ moveInDate, ...rest }) => {
+          const offer = { ...rest, moveInDate: moveInDate && new Date(moveInDate) };
+          save(() =>
+            this.prisma.offer.upsert({
+              where: { callLegId: id },
+              create: { ...offer, callLegId: id, listingId },
+              update: offer,
+            }),
+          );
         },
       },
+    );
+    for (const error of result.extractionErrors) this.logger.warn(`Leg ${id}: ${error}`);
+    await saving;
+    await this.prisma.callLeg.update({
+      where: { id },
+      data: { status: 'COMPLETED', endedAt: new Date() },
     });
   }
 }

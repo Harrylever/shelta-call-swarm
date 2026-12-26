@@ -1,13 +1,13 @@
 import { InjectQueue } from '@nestjs/bullmq';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { Queue } from 'bullmq';
+import { BoardFeed } from '../board/board-feed';
 import type { CallOutcome } from '../call/student-conversation';
 import { Config } from '../config';
-import type { Offer, SearchRequest } from '../generated/prisma/client';
-import { isComplete, type CompleteRequest } from '../intake/request';
 import { RANK_LLM, type LlmClient } from '../llm/llm';
 import { PrismaService } from '../prisma/prisma.service';
-import { misfit, priceOf, rankOffers, type RankableOffer } from '../ranking/rank-offers';
+import { misfit, priceOf, rankOffers } from '../ranking/rank-offers';
+import { requestOf, toRankable } from '../ranking/stored-offers';
 import { SEARCH_QUEUE, type SearchJob } from '../swarm/queues';
 import { conversationTwiml, sayAndHangUpTwiml } from '../twilio/conversation-twiml';
 import { StudentPhone } from '../twilio/student-phone';
@@ -31,6 +31,7 @@ export class CallbackService {
 
   constructor(
     private readonly prisma: PrismaService,
+    private readonly feed: BoardFeed,
     private readonly phone: StudentPhone,
     private readonly signature: TwilioSignature,
     private readonly config: Config,
@@ -49,6 +50,7 @@ export class CallbackService {
       data: { status: 'RANKING' },
     });
     if (count > 0) {
+      this.feed.changed(searchId);
       // A landlord not rung by now would be rung for nothing.
       await this.prisma.callLeg.updateMany({
         where: { searchRequestId: searchId, kind: 'LANDLORD', status: 'QUEUED' },
@@ -70,6 +72,7 @@ export class CallbackService {
         await tx.callLeg.create({ data: { searchRequestId: searchId, kind: 'STUDENT_CALLBACK' } });
       });
     }
+    this.feed.changed(searchId);
     await this.queueCallback(searchId);
   }
 
@@ -80,6 +83,7 @@ export class CallbackService {
       data: { status: 'RINGING', startedAt: new Date() },
     });
     if (!leg) return;
+    this.feed.changed(leg.searchRequestId);
 
     try {
       const { student } = await this.prisma.searchRequest.findUniqueOrThrow({
@@ -117,6 +121,7 @@ export class CallbackService {
     });
     if (!leg) return;
     const searchId = leg.searchRequestId;
+    this.feed.changed(searchId);
 
     if (!missed) {
       // Fine if all there was to say was that nothing was found. Otherwise the
@@ -167,6 +172,7 @@ export class CallbackService {
     await this.prisma.inspection.create({
       data: { searchRequestId: searchId, offerId: room.offerId, slotText: time },
     });
+    this.feed.changed(searchId);
     return `Thank you. I have put in your request for ${time}. It is not booked until ${room.landlordName} confirms. Goodbye.`;
   }
 
@@ -180,6 +186,7 @@ export class CallbackService {
       where: { id: searchId, status: 'CALLING_BACK' },
       data: { status },
     });
+    this.feed.changed(searchId);
   }
 
   private async queueCallback(searchId: string, delay = 0): Promise<void> {
@@ -197,32 +204,11 @@ export class CallbackService {
   private async load(searchId: string) {
     const search = await this.prisma.searchRequest.findUniqueOrThrow({ where: { id: searchId } });
     const offers = await this.prisma.offer.findMany({
-      where: { callLeg: { searchRequestId: searchId } },
+      // A call still going on has not settled on anything.
+      where: { callLeg: { searchRequestId: searchId, status: 'COMPLETED' } },
       include: { listing: { include: { landlord: true } } },
       orderBy: { id: 'asc' },
     });
     return { request: requestOf(search), offers };
   }
 }
-
-function requestOf(search: SearchRequest): CompleteRequest {
-  const request = {
-    area: search.area,
-    roomType: search.roomType as CompleteRequest['roomType'] | null,
-    budgetMaxNgn: search.budgetMaxNgn,
-    moveInBy: isoDate(search.moveInBy),
-  };
-  if (!isComplete(request)) throw new Error(`Search ${search.id} is incomplete`);
-  return request;
-}
-
-const toRankable = (
-  offer: Offer & { listing: { area: string; roomType: string } },
-): RankableOffer => ({
-  ...offer,
-  area: offer.listing.area,
-  roomType: offer.listing.roomType,
-  moveInDate: isoDate(offer.moveInDate),
-});
-
-const isoDate = (date: Date | null) => date && date.toISOString().slice(0, 10);
